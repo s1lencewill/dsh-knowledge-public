@@ -290,6 +290,10 @@
     "ui/source-card.js": {
       "sha256": "ae4d720f156568261a06fa207c44caf993f04526637ff39eeb67139b270f15be",
       "bytes": 184546
+    },
+    "scripts/verify-install.mjs": {
+      "sha256": "b09d0237b5f101728df744128aabefb0e1c83b05d1d01a97701d9eb7ba7889c2",
+      "bytes": 15088
     }
   }
 }

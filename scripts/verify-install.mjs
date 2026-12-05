@@ -84,7 +84,7 @@ if (existsSync(join(app, MANIFEST_NAME))) {
 // `lib/` is deliberately **not** in this list: it is build output generated from `src/`, so it cannot be
 // compared byte for byte. Its consistency is covered by the tool-registration and bundle checks below.
 const COPIED = ['engine', 'ui', 'trial', 'tools', 'samples', 'cordis.patch.yml', 'package.json',
-  'README.md', 'LICENSE-DRAFT.md', 'THIRD-PARTY-NOTICES.md', 'VERSION'];
+  'README.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md', 'VERSION'];
 const SKIP_DIRS = new Set(['__pycache__', 'node_modules', '.git']);
 const listFiles = (root) => {
   const out = [];
