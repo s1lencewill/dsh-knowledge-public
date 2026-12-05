@@ -20,6 +20,7 @@ import socket
 import time
 
 from ipc import PipeDisconnected, PipeMessageTooLarge, PipeTimeout, MAX_MESSAGE
+from runtime import MAX_MODEL_REQUEST_BYTES, model_request_size
 
 PROTOCOL = 1
 ALLOWED_KEYS = {"enable_thinking", "max_tokens", "timeout"}
@@ -93,7 +94,7 @@ def reserve_quota():
 
 
 class Limits:
-    def __init__(self, max_request_bytes=64 * 1024, max_calls=40, max_total_tokens=60_000,
+    def __init__(self, max_request_bytes=MAX_MODEL_REQUEST_BYTES, max_calls=40, max_total_tokens=60_000,
                  deadline_seconds=240.0, max_messages=200):
         self.max_request_bytes = max_request_bytes
         self.max_calls = max_calls
@@ -184,10 +185,13 @@ class ModelProxy:
         messages = request.get("messages")
         if not isinstance(messages, list) or not messages:
             return error("BAD_REQUEST", "messages must be a non-empty list")
+        try:
+            request_size = model_request_size(request)
+        except (UnicodeError, TypeError, ValueError):
+            return error("BAD_REQUEST", "the request is not valid UTF-8 JSON")
         if len(messages) > self.limits.max_messages:
             return error("REQUEST_TOO_LARGE", "more than %d messages" % self.limits.max_messages)
-        payload = json.dumps(request, ensure_ascii=False)
-        if len(payload.encode("utf-8")) > self.limits.max_request_bytes:
+        if request_size > self.limits.max_request_bytes:
             return error("REQUEST_TOO_LARGE", "request exceeds %d bytes" % self.limits.max_request_bytes)
         options = request.get("options") or {}
         if not isinstance(options, dict):
@@ -230,6 +234,9 @@ class ModelProxy:
         failure = self._check(request)
         if failure:
             self.audit.append({"rejected": failure["code"], "detail": failure["message"][:120]})
+            if self.diagnostics is not None and failure["code"] == "REQUEST_TOO_LARGE":
+                self.diagnostics.record("provider_call_refused", job=self.job, callId=key,
+                                        reason="request_too_large", requestBytes=model_request_size(request))
             return failure
         if self.started is None:
             self.started = self.clock()

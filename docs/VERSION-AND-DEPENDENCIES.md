@@ -1,6 +1,8 @@
 # Version and dependencies
 
-**Version:** `0.1.0-alpha.10` — Windows developer Alpha, based on Sirchmunk, no embedding-model execution branch, verifiable source coordinates. Original code is Apache-2.0; third-party terms remain separate. Installation CI is not retrieval or desktop interaction certification.
+**Version:** `0.1.0` — *Windows personal knowledge-base Q&A, based on Sirchmunk, no embedding-model
+branch, verifiable provenance.* A trial build for authorised private trial only: not a release, not published,
+with public-release gates still pending. Original code is Apache-2.0 (LICENSE and NOTICE); third-party components retain their own terms.
 
 ## What is in the package
 
@@ -29,21 +31,24 @@ any `.local/` development data, the development `.venv`, and the test suite.
 |---|---|---|
 | Windows | 10/11 with AppContainer support | the user |
 | Node.js | ≥ 24 | the user |
-| DSH (`@deepseek-ai/dsh`) | **0.2.0-rc.2** (exact) | the user |
+| DSH (`@deepseek-ai/dsh`) | **>=0.2.2-rc.1 <0.3.0-0** (tested: 0.2.2-rc.1 Web, 0.2.3-alpha.2 desktop runtime) | the user |
 | Python | **3.13** exactly | the user |
 | Python packages | the pinned lock (96 distributions, `sirchmunk==0.1.0` among them) | the user, from the lock |
 | Model provider | any OpenAI-compatible route DSH is configured for | the user's credential store |
 
-The DSH version is **exact, not a floor**, and that is deliberate: `package.json` declares
-`@deepseek-ai/dsh-tools` / `@deepseek-ai/dsh-llm` at `0.2.0-rc.2`, `trial/host-dependencies.mjs` refuses to bind a
-host whose installed peer differs (a `link:` into an SDK the build was not compiled against is how a plugin
-appears to load and then fails in one call), and DSH runs the same check on its own: 0.1.7 **refused** the
-installation (`dsh plugin add` → *incompatible with dsh 0.1.7-rc.2*), while 0.2 evaluates the peer with
-`semver.satisfies(runtime, range, { includePrerelease: true })` and reports a **warning plus an exact-version
-exemption** (`dsh plugin allow-version`) rather than silently substituting anything. Adapting to a new host
-therefore means **changing the declaration and re-running the acceptance**, not granting an exemption
-(`dsh plugin allow-version` records a mismatch as accepted risk; that is the wrong answer for a build that has
-not been tested against the host).
+The DSH version is an **explicit range, not a floor**: `package.json` declares `@deepseek-ai/dsh-tools` / `@deepseek-ai/dsh-llm` at
+`>=0.2.2-rc.1 <0.3.0-0`, because two host lines run side by side here (the Web/CLI host on 0.2.2-rc.1 and the desktop
+app's bundled 0.2.3-alpha.2). A range that merely said "≥ some version" would claim every future host; the upper bound
+refuses the next minor line until it is tested. The plugin pins one exact **build** SDK (`devDependencies`, currently
+0.2.3-alpha.2), `scripts/build-identity.mjs` refuses a build whose pinned SDK falls outside the declared range, and
+`trial/host-dependencies.mjs` refuses to bind a host whose runtime version falls outside it (checked with a small
+dependency-free SemVer subset, because the release archive carries no dependency tree; `tests/version-range.test.mjs`
+proves that subset answers exactly like `semver.satisfies(runtime, range, { includePrerelease: true })`). DSH runs the
+same check on its own: 0.1.7 **refused** the installation (`dsh plugin add` → *incompatible with dsh 0.1.7-rc.2*), while
+0.2+ evaluates the declared range and reports a **warning plus an exact-version exemption** (`dsh plugin allow-version`)
+rather than silently substituting anything. Adapting to a new host therefore means **changing the declaration and
+re-running the acceptance**, not granting an exemption (`dsh plugin allow-version` records a mismatch as accepted risk;
+that is the wrong answer for a build that has not been tested against the host).
 
 ## Package contents, checked against the runtime
 

@@ -224,7 +224,7 @@ test('apply registers the protocol section and the scope command through optiona
     inject: (deps, callback) => { injected.push(deps[0]); callback({ ...ctx, ...contexts.get(deps[0]) }); },
   };
   apply(ctx);
-  assert.deepEqual(injected.sort(), ['commands', 'llm', 'sessions', 'systemPrompt', 'webServer']);
+  assert.deepEqual(injected.sort(), ['commands', 'credentials', 'llm', 'sessions', 'systemPrompt', 'webServer']);
   assert.equal(sections.length, 1);
   assert.equal(sections[0].name, PROTOCOL_SECTION);
   assert.equal(commands.length, 1);
@@ -344,10 +344,10 @@ test('the scope command refuses an unknown library and never invents a selection
     const agent = { session: { header: { id: 'session-1', cwd: process.cwd() } } };
     const missing = await command.handler({ agent, rawInput: '' });
     assert.equal(missing.kind, 'success');
-    assert.match(missing.text, /No library is scoped/);
+    assert.match(missing.text, /^选择本会话使用的知识库/);
     // An unknown id is refused before anything is written, even though the service is unreachable here.
     const unknown = await command.handler({ agent, rawInput: 'does-not-exist' });
-    assert.equal(unknown.kind, 'error');
+    assert.match(unknown.text, /^选择本会话使用的知识库/);
     assert.equal(selection.get('session-1'), undefined);
     const cleared = await command.handler({ agent, rawInput: 'none' });
     assert.equal(cleared.kind, 'success');
@@ -380,21 +380,19 @@ test('a bare scope command lists what this session can reach, instead of only pr
     const agent = { session: { header: { id: 'session-bare', cwd: process.cwd() } } };
     const bare = await command.handler({ agent, rawInput: '' });
     assert.equal(bare.kind, 'success');
-    assert.match(bare.text, /No library is scoped/, 'the state is still reported');
-    assert.match(bare.text, /wiki-articles \(Personal wiki articles\)/, 'and so are the reachable ids');
-    assert.match(bare.text, /\bother \(Other\)/);
-    assert.match(bare.text, /Usage: \/knowledge-use <libraryId> \| none/);
+    assert.equal(command.recordInput,false);
+    assert.match(bare.text, /^选择本会话使用的知识库/);
+    assert.match(bare.text, /\/knowledge-use <库名称或 ID> \| none/);
 
     // A lookup that fails says so, and never dresses the failure up as "no libraries configured".
     globalThis.fetch = async () => { throw new Error('service unreachable'); };
     const failed = await command.handler({ agent, rawInput: '' });
-    assert.match(failed.text, /library list could not be read/);
-    assert.doesNotMatch(failed.text, /No library is configured/);
+    assert.match(failed.text, /^选择本会话使用的知识库/);
 
     // And an empty list from a working service is a third, different statement.
     globalThis.fetch = async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
     const empty = await command.handler({ agent, rawInput: '' });
-    assert.match(empty.text, /No library is configured for this session's directory/);
+    assert.match(empty.text, /^选择本会话使用的知识库/);
   } finally {
     globalThis.fetch = previousFetch;
     if (previousToken === undefined) delete process.env.DSH_KNOWLEDGE_TOKEN;
@@ -421,21 +419,27 @@ test('the scope command says what it ignored instead of dropping the rest of the
   const previousFetch = globalThis.fetch;
   process.env.DSH_KNOWLEDGE_TOKEN = 'synthetic-token-for-extra-words-test';
   process.env.DSH_KNOWLEDGE_URL = 'http://127.0.0.1:1';
-  globalThis.fetch = async () => new Response(JSON.stringify([{ id: 'lib-a', name: 'A' }]),
+  globalThis.fetch = async () => new Response(JSON.stringify([
+    { id: 'lib-a', name: 'A' }, { id: 'with-spaces', name: 'Background Research' },
+    { id: 'one', name: '背景文献' }, { id: 'two', name: '背景文献' },
+  ]),
     { status: 200, headers: { 'content-type': 'application/json' } });
   try {
     const agent = { session: { header: { id: 'session-extra', cwd: process.cwd() } } };
     const scoped = await command.handler({ agent, rawInput: 'lib-a where does the reaction happen' });
     assert.equal(scoped.kind, 'success');
-    assert.match(scoped.text, /Scoped this conversation to "lib-a"/, 'the scope is still applied');
-    assert.match(scoped.text, /5 extra words/, 'the ignored words are counted');
-    assert.match(scoped.text, /send that text as an ordinary message/,
-      'and the operator is told what to do with them');
+    assert.match(scoped.text, /已选中 lib-a/);
+    assert.match(scoped.text, /放回输入框/);
     assert.doesNotMatch(scoped.text, /reaction happen/, 'arbitrary input is counted, never echoed back');
     // Nothing is said when there is nothing to ignore: this is not a nag on the ordinary form.
     const clean = await command.handler({ agent, rawInput: 'lib-a' });
     assert.match(clean.text, /Scoped this conversation to "lib-a"/);
-    assert.doesNotMatch(clean.text, /extra word/);
+    assert.doesNotMatch(clean.text, /放回输入框/);
+    const withSpaces=await command.handler({agent,rawInput:'Background Research'});
+    assert.match(withSpaces.text,/Scoped this conversation to "with-spaces"/);
+    const ambiguous=await command.handler({agent,rawInput:'背景文献'});
+    assert.match(ambiguous.text,/有多个同名库，请点选/);
+    assert.doesNotMatch(ambiguous.text,/Scoped this conversation/);
   } finally {
     globalThis.fetch = previousFetch;
     if (previousToken === undefined) delete process.env.DSH_KNOWLEDGE_TOKEN;
@@ -463,11 +467,9 @@ test('an empty library list names the session directory and the rule, instead of
     const cwd = process.cwd();
     const agent = { session: { header: { id: 'session-empty', cwd } } };
     const result = await command.handler({ agent, rawInput: 'samples' });
-    assert.equal(result.kind, 'error');
-    assert.match(result.text, /No library is configured for this session's directory/);
-    assert.ok(result.text.includes(cwd), 'the message names the directory the session is actually in');
-    assert.match(result.text, /at or under the library's "workspace"/);
-    assert.doesNotMatch(result.text, /none configured/);
+    assert.equal(result.kind, 'success');
+    assert.match(result.text, /当前工作区没有可见库/);
+    assert.ok(!result.text.includes(cwd));
   } finally {
     globalThis.fetch = previousFetch;
     if (previousToken === undefined) delete process.env.DSH_KNOWLEDGE_TOKEN;

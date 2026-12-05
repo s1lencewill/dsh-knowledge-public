@@ -65,6 +65,9 @@ async def run(request):
         # The parent states what is left of the job budget; the bridge bounds every call and retry by
         # it, so a lost reply cannot extend the job.
         install_bridge(model_pipe, request.get("modelName"), budget_seconds=request.get("modelBudgetSeconds"))
+        if mode == "DEEP":
+            from llm_bridge import install_react_request_bound
+            install_react_request_bound()
     snapshot_dir = request.get("snapshotDir")
     if not snapshot_dir or not Path(snapshot_dir).is_dir():
         raise RuntimeError("SNAPSHOT_MISSING: the parent must hand over a prepared snapshot")
@@ -115,8 +118,11 @@ async def run(request):
                         "sampledUnlocatable": facts.get("sampledUnlocatable"),
                         "matchFacts": facts.get("matchFacts"),
                         "filesRead": facts.get("filesRead")}
+    warnings = candidate_warnings(candidates, context)
+    if getattr(llm, "react_context_trimmed", False):
+        warnings.append("DEEP_CONTEXT_TRIMMED: some observation lines did not fit the model request size limit")
     return {"status": "partial", "answer": "", "candidates": candidates,
-            "warnings": candidate_warnings(candidates, context),
+            "warnings": warnings,
             "engineFacts": engine_facts,
             "usage": (context.get("llm_usages") or None) if isinstance(context, dict) else None}
 

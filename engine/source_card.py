@@ -198,9 +198,13 @@ def location(start_line, end_line, start_char=None, end_char=None, record=None, 
             resolved, source, hint = None, MAP_UNUSABLE, None
         elif page_map is None:
             resolved, source = None, UNMAPPED
+        elif type(record.get('unmappedStartLine')) is int and type(end_line) is int and end_line >= record['unmappedStartLine']:
+            resolved, source, hint = None, UNMAPPED, None
         else:
             resolved, source = page_for_line(start_line, page_map=page_map)
             hint = None
+            if resolved is not None and page_for_line(end_line, page_map=page_map)[0] is None:
+                resolved, source = None, MAP_GAP
     reported = {
         "coordinateSpace": COORDINATE_SPACE,
         "kind": "pdf-page" if resolved is not None else "text-line",

@@ -268,6 +268,20 @@ class ProxyDiagnosticsTests(unittest.TestCase):
         self.assertEqual([event["event"] for event in self.events()], [],
                          "a refused request never reaches the provider, so it is not a started call")
 
+    def test_oversized_request_records_refusal_without_sending(self):
+        async def call(messages, options, model, remaining):
+            self.fail("oversized request reached the provider")
+
+        proxy = self.proxy(call)
+        request = self.request()
+        request["messages"][0]["content"] = "😀" * 20_000
+        frame = proxy._handle(request)
+        self.assertEqual(frame["code"], "REQUEST_TOO_LARGE")
+        refusal, = self.events()
+        self.assertEqual((refusal["event"], refusal["reason"]), ("provider_call_refused", "request_too_large"))
+        self.assertEqual(refusal["requestBytes"], model_proxy.model_request_size(request))
+        self.assertEqual(proxy.calls, 0)
+
     def test_an_unusable_sink_does_not_change_the_call_outcome(self):
         async def call(messages, options, model, remaining):
             return stub_result()

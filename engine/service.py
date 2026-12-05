@@ -31,6 +31,12 @@ import reader
 import real_data
 import source_card
 import onboarding
+import pdf_original
+import pdf_enhancement
+import mineru_adapters
+import pdf_provider_jobs
+import mineru_cloud
+import mineru_results
 import staging
 import release_identity
 
@@ -186,7 +192,7 @@ async def authenticated(request: Request, authorization: str = Header(default=""
     if len(TOKEN) < 24 or not hmac.compare_digest(authorization, "Bearer " + TOKEN):
         raise HTTPException(401, "Unauthorized")
     # Old clients may still poll and cancel an admitted job. Only new business operations are gated.
-    if RUNNING_BUILD is not None and (request.url.path in ("/libraries", "/reads", "/documents", "/catalogue", "/library-admin") or (request.url.path == "/queries" and request.method == "POST")):
+    if RUNNING_BUILD is not None and (request.url.path in ("/libraries", "/reads", "/documents", "/catalogue", "/library-admin", "/pdf-page", "/pdf-target") or (request.url.path == "/queries" and request.method == "POST")):
         if not RUNNING_BUILD.get("valid") or request.headers.get("X-Knowledge-Build") != RUNNING_BUILD.get("id"):
             raise HTTPException(409, "BUILD_MISMATCH")
         status = release_identity.runtime_status(RUNNING_BUILD, RUNTIME, PROJECT, bool(ISOLATION_STATE.get("profile")))
@@ -520,7 +526,7 @@ def catalogue_records(source, library_id, root):
             if isinstance(record, dict) and record.get("textFile")}
 
 
-def attach_source_cards(result, catalogue=_UNSET, selected=None):
+def attach_source_cards(result, catalogue=_UNSET, selected=None, workspace=None):
     """Attach a source card to every citation in a finished query result. Adds no claim.
 
     `location` and `locationVerified` come from the parent's own verification (pipeline), so a card
@@ -570,7 +576,46 @@ def attach_source_cards(result, catalogue=_UNSET, selected=None):
             relative_path=relative or None)
         for field in ("structureType", "fallbackReason", "bodyStartLine", "contentWarnings"):
             if field in item: item["sourceCard"][field] = item[field]
+        pdf_original.attach(item['sourceCard'], record, selected, workspace, reader.derive_secret(TOKEN))
     return result
+
+
+def add_catalogue_leads(result, payload, manifest, request, selected, issuer, diag):
+    """Offer bounded, readable title leads. They never enter the evidence/citation list."""
+    if not selected or not issuer or not request.get("catalogue") or result.get("status") != "partial":
+        return
+    records = catalogue_records(request["catalogue"], selected["id"], selected["root"])
+    snapshot = {entry["relativePath"]: (key, entry) for key, entry in manifest.items()}
+    quoted = {item.get("relativePath") for item in result.get("evidence", [])}
+    engine_files = set()
+    for unit in (payload or {}).get("candidates") or []:
+        if isinstance(unit, dict) and isinstance(unit.get("file"), str) and unit.get("is_found") is not False:
+            try:
+                engine_files.add(str(Path(unit["file"]).resolve()))
+            except (ValueError, OSError):
+                pass
+    leads = []
+    for score, record in catalog.topic_matches(records.values(), request["query"])[:12]:
+        relative = record["textFile"]
+        key, entry = snapshot.get(relative, (None, None))
+        if not entry or catalog.field(record, "textSHA256").lower() != entry["version"]:
+            reason = "snapshot-version-unverified"
+        elif relative in quoted:
+            reason = "existing-excerpt"
+        elif len(leads) == 3:
+            reason = "lead-limit"
+        else:
+            item = {"title": record["titleRaw"], "documentId": record.get("documentId"),
+                    "sourceVersion": entry["version"], "source": "catalogue-title",
+                    "engineCandidate": key in engine_files, "fileHandle": issuer.issue(relative, entry["version"])}
+            leads.append(item)
+            reason = "offered-title-lead"
+        diag.record("catalogue_recall", file=diag.file_id(key or relative),
+                    status="engine-candidate" if key in engine_files else "not-returned-by-engine",
+                    reason=reason)
+    if leads:
+        result["relatedDocuments"] = leads
+        result["relatedDocumentsNote"] = "Title leads from this library, not excerpts. Read the most relevant lead before making a claim."
 
 
 class Query(BaseModel):
@@ -1241,10 +1286,13 @@ async def execute(job, request):
             snapshot_warnings = list(snapshot_warnings) + ["DEADLINE_REACHED_RESULT_KEPT: " + race]
         if request.get("trialWarning"):
             snapshot_warnings = list(snapshot_warnings) + [request["trialWarning"]]
+        issuer = read_handles(request)
+        result = finalize(payload, manifest, request, snapshot_warnings, diag, issuer,
+                          isolation=isolation_note(isolated))
+        add_catalogue_leads(result, payload, manifest, request, job.get("library"), issuer, diag)
         job["result"] = attach_source_cards(
-            finalize(payload, manifest, request, snapshot_warnings, diag, read_handles(request),
-                     isolation=isolation_note(isolated)),
-            request.get("catalogue", _UNSET), job.get("library"))
+            result,
+            request.get("catalogue", _UNSET), job.get("library"), request.get("workspace"))
     except asyncio.CancelledError:
         await stop(job)
         diag.stage("job_deadline", job.get("id"), status="cancelled", reason="CLIENT_CANCELLED",
@@ -1895,14 +1943,14 @@ def perform_read(selected, body, catalogue=_UNSET):
     if trial_warning:
         result["warnings"].append(trial_warning)
     result["limits"] = READ_SESSIONS.report(state["lease"])
-    result["sourceCard"] = read_source_card(result, catalogue, selected)
+    result["sourceCard"] = read_source_card(result, catalogue, selected, body.workspace)
     from markdown_windows import quality_hints
     result["contentWarnings"] = quality_hints(result.get("excerpt"))
     result["sourceCard"]["contentWarnings"] = result["contentWarnings"]
     return result
 
 
-def read_source_card(result, catalogue=_UNSET, selected=None):
+def read_source_card(result, catalogue=_UNSET, selected=None, workspace=None):
     """The card for one read window. A read is not a citation, so the origin says `read`.
 
     The location check comes from `reader.read`, which derived it from the exact bytes it verified
@@ -1940,7 +1988,7 @@ def read_source_card(result, catalogue=_UNSET, selected=None):
     result["pdfPage"] = located["pdfPage"]
     result["pageSource"] = located["pageSource"]
     result["pageHint"] = located["pageHint"]
-    return source_card.card(
+    card = source_card.card(
         library_id=result.get("libraryId"),
         file_name=record.get("fileName") or (relative.rsplit("/", 1)[-1] or None),
         excerpt=result.get("excerpt"),
@@ -1957,6 +2005,72 @@ def read_source_card(result, catalogue=_UNSET, selected=None):
         location_verified=bool(result.get("locationVerified")),
         title=record.get("titleRaw"), document_id=record.get("documentId"),
         relative_path=relative or None)
+    return pdf_original.attach(card, record, selected, workspace, reader.derive_secret(TOKEN))
+
+
+class PdfPage(BaseModel):
+    model_config = {'extra': 'forbid'}
+    workspace: str = Field(min_length=1, max_length=2048)
+    session: str = Field(min_length=1, max_length=128)
+    reference: str = Field(min_length=1, max_length=reader.MAX_TOKEN_CHARS)
+    page: int = Field(ge=1, le=pdf_original.PAGE_LIMIT, strict=True)
+    fullPage: bool = Field(default=False, strict=True)
+
+
+def checked_pdf_reference(body):
+    claim = pdf_original.decode(reader.derive_secret(TOKEN), body.reference, body.workspace, body.page)
+    config = library_config()
+    lib = next((v for v in libraries(body.workspace, config) if v['id'] == claim['l']), None)
+    if not lib or not lib.get('sourceRoot') or lib.get('realDataTrial', {}).get('authorized') is not True:
+        raise pdf_original.Refused('LIBRARY_NOT_VISIBLE')
+    source = catalogue_source(lib, config)
+    if not source:
+        raise pdf_original.Refused('PDF_ORIGINAL_UNAVAILABLE')
+    records, _ = catalog.load_bound(source[0], lib['id'], lib['root'], require_attribution=True)
+    record = next((v for v in records.values() if v.get('documentId') == claim['p']), None)
+    if not record or record.get('pdfSHA256') != claim['pdf'] or record.get('textSHA256') != claim['s']:
+        raise pdf_original.Refused('PDF_ORIGINAL_CHANGED')
+    page_map, problem = source_card.usable_page_map(record)
+    if problem or not any(v['page'] == body.page for v in (page_map or [])):
+        raise pdf_original.Refused('PDF_ORIGINAL_UNAVAILABLE')
+    relative = record.get('sourceFile')
+    if (lib.get('sourceManifest', {}).get(relative) != claim['pdf'] or
+            lib['realDataTrial'].get('files', {}).get(record['textFile']) != claim['s']):
+        raise pdf_original.Refused('PDF_ORIGINAL_CHANGED')
+    text_path = reader.resolve(lib['root'], record['textFile'], capacity.resolve(lib))
+    if real_data.sha256(text_path) != claim['s'] or Path(relative).suffix.lower() != '.pdf':
+        raise pdf_original.Refused('PDF_ORIGINAL_CHANGED')
+    data = pdf_original.original_bytes(lib['sourceRoot'], relative, claim['pdf'])
+    return lib, record, data, claim
+
+
+def original_page(body):
+    _, record, data, claim = checked_pdf_reference(body)
+    region = None
+    if not body.fullPage and claim.get('figure'):
+        figure = next((v for v in record.get('figureRegions', []) if v['page']==body.page
+                       and pdf_original.region_digest(v)==claim['figure']), None)
+        if figure:
+            region = mineru_results.box(figure['bbox'])
+    return pdf_original.render(data, body.page, region)
+
+
+def enhancement_target(body):
+    lib, record, _, _ = checked_pdf_reference(body)
+    return {'libraryId':lib['id'],'documentId':evidence.digest(record['sourceFile'].encode())[:24]}
+
+
+@app.post('/pdf-page')
+@app.post('/pdf-target')
+async def pdf_page(body: PdfPage, request: Request):
+    try:
+        operation = enhancement_target if request.url.path == '/pdf-target' else original_page
+        result = await asyncio.to_thread(operation, body)
+        return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+    except pdf_original.Refused as error:
+        return JSONResponse({'code': str(error)}, status_code=409)
+    except (OSError, ValueError, reader.ReadError, catalog.CatalogError):
+        return JSONResponse({'code': 'PDF_ORIGINAL_UNAVAILABLE'}, status_code=409)
 
 
 @app.post("/reads")
@@ -2271,33 +2385,144 @@ async def list_catalogue(body: Catalogue):
 
 # The browser calls through the authenticated host bridge. There is deliberately no model tool for this.
 ONBOARDING = onboarding.Manager(CONFIG)
+PDF_ENHANCEMENT = pdf_enhancement.Enhancement()
+PDF_PROVIDERS = pdf_provider_jobs.ProviderJobs()
+
+
+class DshSessionResult(BaseModel):
+    model_config = {"extra": "forbid"}
+    resultId: str = Field(pattern=r'^mr_[a-f0-9]{32}$')
+    fileId: str = Field(pattern=r'^mf_[a-f0-9]{28}_0$')
+
+
 class LibraryAdmin(BaseModel):
     model_config = {"extra": "forbid"}
     workspace: str = Field(min_length=1, max_length=2048)
     session: str = Field(min_length=1, max_length=128)
-    action: Literal["list", "preview", "publish", "cancel", "remove"]
+    action: Literal["list", "inventory", "folders", "preview", "publish", "cancel", "remove", "pdfFiles",
+                    "mineruImport", "mineruPlan", "mineruStart", "mineruCancel", "mineruApply",
+                    "providerProbe", "providerPlan", "providerStart", "providerStatus", "providerCancel", "providerPreview"]
     root: str | None = Field(default=None, max_length=2048)
     name: str | None = Field(default=None, max_length=120)
     libraryId: str | None = Field(default=None, max_length=128)
     previewId: str | None = Field(default=None, max_length=80)
     consent: bool = Field(default=False, strict=True)
+    documentIds: list[str] = Field(default_factory=list, max_length=8)
+    archivePath: str | None = Field(default=None, max_length=512)
+    planId: str | None = Field(default=None, max_length=80)
+    ocr: bool = Field(default=True, strict=True)
+    uploadConsent: bool = Field(default=False, strict=True)
+    providerId: Literal['mineru-cloud','dsh-pdf-mineru','local-mineru','official-mineru-mcp'] | None = None
+    resultKey: str | None = Field(default=None,max_length=64)
+    dshResults: list[DshSessionResult] = Field(default_factory=list,max_length=64)
+    jobId: str | None = Field(default=None,max_length=64)
+
+
+def enhance_pdf(body, cloud_token=None):
+    def current():
+        return next((v for v in libraries(body.workspace) if v['id'] == body.libraryId and v.get('sourceRoot')
+                     and v.get('realDataTrial', {}).get('authorized') is True), None)
+
+    lib = current()
+    if not lib:
+        raise onboarding.Refused('LIBRARY_NOT_VISIBLE')
+    controller, cache = PDF_ENHANCEMENT, ONBOARDING.pdf_cache
+    if body.action.startswith('provider'):
+        def authorized():
+            selected = current()
+            if selected and real_data.authorize(selected,evidence.EXTENSIONS)[0]:
+                return selected
+            return None
+
+        owner=[str(Path(body.workspace).resolve()),body.session,lib['id']]
+        if body.action == 'providerProbe':
+            return PDF_PROVIDERS.probe(cache,body.providerId)
+        if body.action == 'providerStatus':
+            return PDF_PROVIDERS.status(cache,owner,body.jobId,lib)
+        if body.action == 'providerCancel':
+            return PDF_PROVIDERS.cancel(cache,owner,body.planId,body.jobId)
+        if body.action == 'providerPlan':
+            if not authorized():
+                raise onboarding.Refused('LIBRARY_NOT_VISIBLE')
+            return PDF_PROVIDERS.plan(cache,owner,lib,body.providerId,{'ocr':body.ocr,'resultKey':body.resultKey,
+                                      'dshResults':[result.model_dump() for result in body.dshResults]},
+                                      controller.checked(lib,body.documentIds),controller.read_pdf)
+        if body.action == 'providerStart':
+            return PDF_PROVIDERS.start(cache,owner,body.planId,body.uploadConsent,authorized,controller.read_pdf,
+                                       provider=body.providerId,cloud_token=cloud_token)
+        if not authorized():
+            raise onboarding.Refused('LIBRARY_NOT_VISIBLE')
+        return PDF_PROVIDERS.preview(ONBOARDING,lib,owner,body.jobId,controller.read_pdf)
+    if body.action == 'pdfFiles':
+        return {'pdfs': controller.rows(lib, cache, body.ocr)}
+    if body.action == 'mineruPlan':
+        return controller.plan(lib, cache, body.workspace, body.session, body.documentIds, body.ocr)
+    if body.action == 'mineruImport':
+        return controller.import_local(ONBOARDING, lib, body.workspace, body.session, body.documentIds,
+                                       body.archivePath, body.ocr)
+    if body.action == 'mineruApply':
+        return controller.apply(ONBOARDING, lib, body.workspace, body.session, body.documentIds, body.ocr)
+    return controller.control(body.action, ONBOARDING, lib, body.workspace, body.session, body.planId,
+                              body.uploadConsent, load_current=current)
+
+def library_inventory(lib, config):
+    source = catalogue_source(lib, config)
+    if not source:
+        raise onboarding.Refused('UPDATE_UNAVAILABLE')
+    records, _ = catalog.load_bound(source[0], lib['id'], lib['root'], require_attribution=source[1])
+    pdfs = {relative: document for document, (relative, _) in PDF_ENHANCEMENT.files(lib).items()}
+    enhanced = lib.get('pdfEnhancements', {})
+    listed_pdfs = set()
+    rows = []
+    for identity, record in records.items():
+        name = record.get('sourceFile') or record.get('fileName') or record['textFile']
+        is_pdf = source_card.is_pdf_record(record)
+        document = pdfs.get(name) if is_pdf else None
+        if document:
+            listed_pdfs.add(name)
+        quality = record.get('quality')
+        review_pages = quality.get('reviewPages') if isinstance(quality, dict) else None
+        rows.append({'id':identity, 'name':name, 'title':record.get('titleRaw') or name,
+                     'format':'PDF' if is_pdf else 'Markdown' if Path(name).suffix.lower()=='.md' else '文本',
+                     'searchable':True,'enhanced':name in enhanced,'enhanceId':document,
+                     'reviewPages':review_pages if isinstance(review_pages, list) else []})
+    for name, document in pdfs.items():
+        if name not in listed_pdfs:
+            rows.append({'id':document,'name':name,'title':Path(name).stem,'format':'PDF',
+                         'searchable':False,'enhanced':False,'enhanceId':document})
+    return {'documents':rows}
+
 
 @app.post("/library-admin")
-async def library_admin(body: LibraryAdmin):
+async def library_admin(body: LibraryAdmin, x_knowledge_mineru_token: str | None = Header(default=None)):
     try:
+        if x_knowledge_mineru_token is not None and (body.action!='providerStart' or body.providerId!='mineru-cloud'):
+            raise mineru_cloud.Refused('MINERU_PROVIDER_CHANGED')
+        if body.action == 'pdfFiles' or body.action.startswith(('mineru','provider')):
+            return await asyncio.to_thread(enhance_pdf, body, x_knowledge_mineru_token)
+        if body.action == 'folders':
+            root, space = onboarding.checked_root(body.root or body.workspace, body.workspace)
+            children = sorted((p for p in root.iterdir() if not evidence.excluded(p.name)
+                               and not evidence.linked(p) and p.is_dir()), key=lambda p:p.name.casefold())
+            return {'root': str(root), 'parent': str(root.parent) if root != space else None,
+                    'folders': [{'name': p.name, 'path': str(p)} for p in children[:200]],
+                    'moreFolders': len(children) > 200}
         visible = libraries(body.workspace)
         if body.action == "list":
             result = []
             for lib in visible:
                 count = None
+                updated = None
                 try:
                     source = catalogue_source(lib, library_config())
                     if source:
                         docs, _ = catalog.load_bound(source[0], lib["id"], lib["root"], require_attribution=source[1])
                         count = len(docs)
+                        updated = time.strftime('%Y-%m-%d', time.localtime(Path(source[0]).stat().st_mtime))
                 except Exception:
                     pass
                 result.append({"id": lib["id"], "name": lib["name"], "documents": count,
+                               "catalogueUpdated": updated,
                                "state": "ready" if count is not None else "unavailable",
                                "updateAvailable": bool(lib.get("sourceRoot"))})
             # Non-sensitive effective provider identity; never serialize credentials or raw endpoint paths.
@@ -2305,6 +2530,11 @@ async def library_admin(body: LibraryAdmin):
             host = urlparse(os.environ.get("LLM_BASE_URL", "")).hostname
             return {"libraries": result, "engineProvider": host or "not-configured",
                     "agentProvider": "CURRENT_DSH_CONVERSATION_MODEL"}
+        if body.action == 'inventory':
+            target = next((lib for lib in visible if lib['id'] == body.libraryId), None)
+            if target is None:
+                raise onboarding.Refused('LIBRARY_NOT_VISIBLE')
+            return await asyncio.to_thread(library_inventory,target,library_config())
         if body.libraryId and not any(lib["id"] == body.libraryId for lib in visible):
             raise onboarding.Refused("LIBRARY_NOT_VISIBLE")
         if body.action == "remove":
@@ -2319,5 +2549,7 @@ async def library_admin(body: LibraryAdmin):
         return ONBOARDING.cancel(body.previewId, body.workspace, body.session)
     except onboarding.Refused as error:
         return JSONResponse({"code": error.code}, status_code=409)
-    except (OSError, ValueError, TypeError):
+    except (pdf_original.Refused, mineru_cloud.Refused, mineru_results.Refused, mineru_adapters.Refused) as error:
+        return JSONResponse({"code": str(error)}, status_code=409)
+    except (OSError, ValueError, TypeError, catalog.CatalogError):
         return JSONResponse({"code": "LOCAL_BUILD_FAILED"}, status_code=400)

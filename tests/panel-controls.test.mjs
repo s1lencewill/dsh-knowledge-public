@@ -33,19 +33,30 @@ test('broken settings do not break tool registration or overwrite original bytes
 function bridge(rejected, settings=new PanelSettings()) {
  let handler;
  registerPanelBridge({inject:(_deps,cb)=>cb({effect:f=>f(),webServer:{register:r=>{handler=r.handler;return ()=>{}}},connection:{requestRejection:()=>rejected}})},settings,()=>({url:'http://127.0.0.1:19999',token:'synthetic-token-abcdefghijklmnopqrstuvwxyz'}));
- return async(method,body,origin='http://localhost:3000')=>{
- const req=Readable.from(body?[body]:[]);req.method=method;req.url='/knowledge-panel?sessionId=session-test';req.headers={host:'localhost:3000',origin,'content-type':'application/json'};
+ return async(method,body,headers={origin:'http://localhost:3000'})=>{
+ const req=Readable.from(body?[body]:[]);req.method=method;req.url='/knowledge-panel?sessionId=session-test';req.headers={host:'localhost:3000','content-type':'application/json',...headers};
  let output;const res={statusCode:200,setHeader(){},end(text){output=text}};
  await handler(req,res);return {status:res.statusCode,body:output?JSON.parse(output):null};
  };
 }
 test('bridge respects host authentication, same-origin writes and bounded settings',async()=>{
  assert.equal((await bridge(401)('POST','{"maxCalls":9}')).status,401);
- const request=bridge();assert.equal((await request('POST','{"maxCalls":9}','http://attacker.invalid')).status,403);
+ const request=bridge();assert.equal((await request('POST','{"maxCalls":9}',{origin:'http://attacker.invalid'})).status,403);
  assert.equal((await request('POST','{"maxCalls":9}')).body.maxCalls,9);
  assert.equal((await request('POST','{"maxCalls":9,"path":"arbitrary"}')).status,400);
  assert.equal((await request('POST','x'.repeat(4097))).status,413);
  assert.equal((await request('DELETE')).status,405);
+});
+test('authenticated desktop proxy can write without Origin, while unmarked and foreign requests are rejected',async()=>{
+ const settings=new PanelSettings();const request=bridge(undefined,settings);
+ const body='{"maxCalls":9}', marker={'x-knowledge-panel-request':'1'};
+ assert.equal((await request('POST',body,{})).body.code,'PANEL_ORIGIN_REFUSED');
+ assert.equal((await request('POST',body,{...marker,origin:'null'})).status,403);
+ assert.equal((await request('POST',body,{...marker,origin:'http://other.invalid'})).status,403);
+ assert.equal((await request('OPTIONS',null,{origin:'http://other.invalid','access-control-request-headers':'x-knowledge-panel-request'})).status,405);
+ assert.equal((await bridge(401,settings)('POST',body,marker)).status,401);
+ assert.equal(settings.get('session-test'),6);
+ assert.equal((await request('POST',body,marker)).body.maxCalls,9);
 });
 test('health projection reveals no credential or raw response and does not search',async()=>{
  const old=globalThis.fetch;let count=0;

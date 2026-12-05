@@ -97,6 +97,26 @@ class MatchingTests(CatalogueCase):
         mismatch = self.find(documents, authors="Zhang", year="1999")
         self.assertIn("year-mismatch", mismatch[0]["mismatched"])
 
+    def test_filename_fallback_keeps_original_names_and_reports_collisions(self):
+        a = record("a", "a.txt", "First", fileName="Sample study .PDF")
+        b = record("b", "b.txt", "Second", fileName="sample study.pdf")
+        self.assertEqual(self.find([a], fileName="sample study.pdf")[0]["record"]["fileName"], "Sample study .PDF")
+        self.assertEqual(self.find([a, b], fileName="sample study.pdf")[0]["documentId"], "b")
+        matches = self.find([a, b], fileName="SAMPLE STUDY. pdf")
+        self.assertEqual([item["documentId"] for item in matches], ["a", "b"])
+        self.assertTrue(all("filename-ambiguous" in item["mismatched"] for item in matches))
+
+    def test_title_leads_use_the_process_and_material_without_requiring_factor_in_title(self):
+        documents = [record("direct", "a.txt", "Kinetics of sulfite oxidation by ozone in aqueous solution"),
+                     record("other", "b.txt", "Ozone oxidation of dissolved organic acids"),
+                     record("review", "c.txt", "Review of acidity and sulfate formation"),
+                     record("held", "d.txt", "Uptake coefficients of hydrogen peroxide at aqueous interfaces")]
+        for query, first in [("臭氧氧化生成硫酸盐是否依赖 pH？", "direct"),
+                             ("过氧化氢在空气水界面的摄取会随温度变化吗？", "held")]:
+            leads = catalog.topic_matches(documents, query)
+            self.assertEqual(leads[0][1]["documentId"], first)
+            self.assertNotIn("review", [row[1]["documentId"] for row in leads])
+
     def test_several_matches_come_back_as_a_list_and_zero_hits_stay_empty(self):
         documents = [record("a", "a.txt", "Bulk phase dominates sulfur dioxide hydrolysis"),
                      record("b", "b.txt", "Bulk phase dominates sulfur dioxide hydrolysis")]

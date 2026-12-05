@@ -50,6 +50,7 @@ Notable individual components: `sirchmunk` 0.1.0 **Apache-2.0**; `duckdb` 1.5.5 
 `uvicorn` 0.52.4 BSD-3-Clause; `openai` 3.13.0 Apache-2.0; `transformers` 5.17.0 Apache-2.0;
 `sentence-transformers` 6.0.1 Apache-2.0; `torch` 2.14.0 Apache-2.0 (with a large bundled third-party tree);
 `pypdf` 6.18.1 BSD-3-Clause; `pdfminer.six` 20260107 MIT.
+Local PDF previews use `pypdfium2` 5.15.2 (Apache-2.0 or BSD-3-Clause). The wheel includes PDFium and its third-party notices under `BUILD_LICENSES`. The plugin package declares the dependency and excludes its binary.
 
 ## Binaries
 
@@ -90,7 +91,3 @@ binaries are an aggregate, not a combined work.
    texts. Relevant only if that path is re-enabled.
 4. **`fontTools` 4.65.0** (MIT) is installed outside the lock, so the PDF-extraction dependency set is not
    fully reproducible from `engine/requirements-win-py313.lock`.
-
-## Public Alpha source-build attribution
-
-Historical copied rg binaries discussed above are not included in this npm package or offered as release assets. The Alpha runtime recipe builds rg from fixed upstream revision af60c2de9d85e7f3d81c78601669468cf02dabab (ripgrep 15.1.0, MIT/Unlicense) and rga from the revision/license/patch bindings in tools/rga/SOURCE.json. The build report records toolchain and resulting hashes. No runtime binary redistribution is provided. Remaining wheel-license detail questions concern user-built dependencies, not files conveyed in the audited npm archive; do not treat these notes as permission to redistribute that runtime without meeting its terms.

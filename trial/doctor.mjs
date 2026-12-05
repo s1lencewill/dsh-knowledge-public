@@ -55,7 +55,7 @@ record(check('installed plugin and host SDK importable', () => {
   return probe.ok ? true : { state: 'fail', detail: `${probe.code}; run node app/trial/host-dependencies.mjs "${paths.app}" with the intended DSH host installed` };
 }));
 record(check('service dependencies importable', () => {
-  const probe = 'import fastapi, uvicorn, pydantic; print("ok")';
+  const probe = 'import fastapi, uvicorn, pydantic, pypdf, pypdfium2, PIL; print("ok")';
   const result = run(python, ['-c', probe]);
   return result.status === 0 ? true
     : { state: 'fail', detail: 'run: ' + python + ' -m pip install -r app/engine/requirements-win-py313.lock' };

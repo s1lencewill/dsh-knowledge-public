@@ -1,4 +1,4 @@
-# Limitations of this trial build
+# Limitations
 
 Read this before relying on anything the trial tells you. Each line is a real boundary of the current build,
 not a hedge.
@@ -13,7 +13,8 @@ not a hedge.
   `not-assessed`, and it is the Agent's job to reason about it — which is a judgement, not a measurement.
 - **PDF extraction has quality limits.** The page map comes from the extractor's own audit. A page is reported
   only when the map vouches for it; a scrambled extraction therefore shows a *defect* or no page, never a
-  guessed page. Scanned PDFs without a text layer are not OCR'd by this build.
+  guessed page. Local folder import does not OCR scanned PDFs. Optional MinerU enhancement can add OCR
+  text when the selected provider supplies it and the input and result can be bound.
 - **Condition, unit and negation traps are real.** An extraction frequently splits a value from its unit
   across lines ("held at 298" / "K"). A short excerpt can cut exactly there. The cards flag truncation; read on
   before concluding.
@@ -26,15 +27,15 @@ not a hedge.
 
 ## What is not implemented
 
-- **Opening the original file is not implemented.** The button is disabled and says so. The host can only hand
-  an existing *directory* to a file manager, and doing that would expose your whole library folder, so this
-  build refuses rather than widening access. Open originals yourself.
-- **Desktop onboarding is separate from Server CI.** Folder preflight, consent, publication, selection and workspace defaults are implemented; desktop interaction is not certified by the server installation gate. See QUICKSTART §6.
-
+- **The source panel previews registered PDF pages.** This requires a verified page map and matching
+  original file version. Opening arbitrary originals in external applications is outside this path.
 - **No embedding-model branch runs.** The container runtime is built so that torch, transformers,
   sentence-transformers, modelscope and the embedding path are pruned. Knowledge reuse, its evolution and
   embeddings are declared off, and the engine refuses to run if the declaration and the image disagree.
-- **No OCR, no image understanding, no cross-library search.** One library is in scope at a time.
+- **The evidence engine searches text in one library at a time.** Page images displayed beside excerpts are
+  for the reader. The answer can use the extracted or OCR text returned as evidence.
+- **Large DEEP requests.** The reproduced ReAct worker crash is fixed. Observation lines may be omitted
+  with a warning to stay within the 64 KiB request gate. DEEP can still return incomplete coverage.
 
 ## Limits you must account for yourself
 
@@ -311,10 +312,8 @@ not a hedge.
   boot graph), but the locate → read → source-card path was not driven in that instance, because the fresh
   home stops at the workspace step above. That path is verified in the development profile
   (`docs/m0-host-integration.md`, `docs/m0-host-failure-cards.md`), not in the installed copy.
-- **The host still has to provide:** Windows 10/11 with AppContainer support, Node ≥ 24, DSH **0.2.0-rc.2**
-  (exact: the SDK peers are declared at that version, DSH checks the peer itself — 0.1.7 rejected a mismatch
-  outright, 0.2 warns and offers an exact-version exemption — and `trial/host-dependencies.mjs` refuses to bind
-  an SDK the build was not compiled against), Python 3.13, and a reachable model provider.
+- **The host still has to provide:** Windows with AppContainer support, Node ≥ 24, DSH **>=0.2.2-rc.1 <0.3.0-0**,
+  Python 3.13, and a reachable model provider. The installer checks the selected host's own runtime.
 - **A profile rewrite can unregister the plugin, and nothing in the plugin can prevent that.** DSH 0.1.7
   composes a profile from `dsh.profile.bundles` in the profile's own `package.json`; the 0.1.7 upgrade rewrote
   the daily profile and the plugin simply vanished from the composed tree (198 entries, no `knowledge`), which
@@ -332,11 +331,7 @@ not a hedge.
 ## Not proven by this build
 
 - Retrieval quality in general, and anything about real literature.
-- Cross-machine, cross-platform or clean-VM installation.
+- Interactive desktop installation and use across Windows machines. See [release validation](RELEASE-VALIDATION.md)
+  for the scope of Windows Server CI.
 - Protocol conformance by the Agent as a whole.
 - The container runtime's own isolation guarantees beyond what the service reports as `isolationActive`.
-- Anything about licenses: this repository has **no chosen licence yet**, and the files here are drafts for
-  the author to decide on (see `LICENSE-DRAFT.md` and `THIRD-PARTY-NOTICES.md`). The package is for authorised
-  private trial use only; nothing here grants a right to redistribute it.
-
-Developer Alpha: Windows only; Sirchmunk primary engine; no embedding-model branch. Retrieval coverage gaps and historical DEEP failures remain unresolved by installation tests. Runtime binaries are built locally, not bundled.

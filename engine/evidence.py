@@ -4,16 +4,10 @@ import os
 from pathlib import Path
 
 import capacity
+from runtime import SnapshotCapacityError
 
 EXTENSIONS = {".md", ".txt", ".py", ".ts", ".tsx", ".js", ".json", ".yaml", ".yml"}
 EXCLUDED = {".git", "node_modules", ".venv", ".local", "__pycache__"}
-
-
-class SnapshotCapacityError(Exception):
-    """Fail closed: no partial manifest may be searched after exceeding a limit."""
-    def __init__(self, dimension, limit):
-        self.dimension, self.limit = dimension, limit
-        super().__init__(f"LIBRARY_CAPACITY_EXCEEDED: {dimension} limit={limit}; query rejected")
 
 
 def digest(data):

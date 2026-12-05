@@ -284,6 +284,7 @@ function withReferences(value: unknown, scope: RefScope, refs: ReferenceStore): 
   };
   // Every list that can carry a handle: search evidence, located documents, catalogue entries.
   if (Array.isArray(record.evidence)) next.evidence = record.evidence.map(item => swap(item, 'handle'));
+  if (Array.isArray(record.relatedDocuments)) next.relatedDocuments = record.relatedDocuments.map(item => swap(item, 'handle'));
   if (Array.isArray(record.documents)) next.documents = record.documents.map(item => swap(item, 'handle'));
   if (Array.isArray(record.entries)) next.entries = record.entries.map(item => swap(item, 'handle'));
   // A read window names its own file and, when a window continues, its own continuation token.
@@ -308,6 +309,7 @@ function withReferences(value: unknown, scope: RefScope, refs: ReferenceStore): 
     next.nextRefKind = null;
     delete next.nextCursor;
   }
+  if (typeof next.nextRef === 'string') next.continueWith = { ref: next.nextRef };
   if (minted) next.referenceGuide = REFERENCE_GUIDE;
   return next;
 }
@@ -380,7 +382,8 @@ export function definitions(client: KnowledgeClient | (() => KnowledgeClient),
   // so a log written by another build cannot smuggle arbitrary text into a card through this field.
   const output = {
     schema: { type: 'object', additionalProperties: true },
-    render: (_args: unknown, value: unknown) => [{ type: 'text', text: JSON.stringify(value) }],
+    render: (_args: unknown, value: unknown) => [{ type: 'text', text: JSON.stringify(value,
+      (key, field) => key === 'originalPageRef' ? undefined : field) }],
     presentationMeta: (_args: unknown, value: unknown): SourcePayload => {
       const failure = readFailureRecord((value as { failure?: unknown } | null)?.failure);
       const payload: SourcePayload = { sources: sourcesOf(value) };
@@ -598,17 +601,22 @@ export function definitions(client: KnowledgeClient | (() => KnowledgeClient),
       },
     },
     {
-      name: 'knowledge_search', description: 'Search an explicitly configured library via Sirchmunk. M0 returns verified excerpts; warnings identify incomplete evidence. Each verified excerpt carries a short `readRef` for knowledge_read. This answers a content question; to enumerate which documents a library contains, use knowledge_list_documents.',
+      name: 'knowledge_search', description: 'Search configured text via Sirchmunk. Omit libraryId to use the user-confirmed session library. Without a session library, specify a visible library only when the user intent identifies it. Evidence is quoted; relatedDocuments are title leads to read and never evidence.',
       parameters: {
-        libraryId: { type: 'string', required: true }, query: { type: 'string', required: true },
+        libraryId: { type: 'string', description: 'Omit to use the confirmed session library.' }, query: { type: 'string', required: true },
         mode: { type: 'string', enum: ['FAST', 'DEEP'] },
       }, output,
       presentCall: (args: any) => ({ card: 'generic', title: `知识库检索：${String(args?.query ?? '').slice(0, 80)}`, kind: 'search' }),
       presentResult: present('知识库检索'),
-      execute: async (args: { libraryId: string; query: string; mode?: 'FAST' | 'DEEP' }, exec: any) => {
+      execute: async (args: { libraryId?: string; query: string; mode?: 'FAST' | 'DEEP' }, exec: any) => {
         const target = workspace(exec);
         const key = session(exec, target);
-        selection.assertAllowed(key, args.libraryId);
+        const libraryId=args.libraryId??selection.get(key);
+        selection.assertAllowed(key, libraryId??'');
+        if(!libraryId)throw new KnowledgeFailure('KNOWLEDGE_LIBRARY_NOT_SELECTED',{
+          detail:{layer:'plugin',tool:'knowledge_search'},
+          message:'KNOWLEDGE_LIBRARY_NOT_SELECTED: use the confirmed scope, or ask the user to choose a visible library beside the composer.'
+        });
         // One entry per call, so a concurrent pair is visible rather than one overwriting the other. There is
         // deliberately **no** local "one query per session" refusal here: whether the service can admit a
         // query is the service's answer to give (QUERY_BUSY), and inventing a second rule in the plugin would
@@ -621,7 +629,7 @@ export function definitions(client: KnowledgeClient | (() => KnowledgeClient),
         // the service's table).
         const recancel = async (identity: string | null, requestId: string | null) => {
           if (!identity && !requestId) return { confirmed: false, state: null };
-          return configured().cancelByIdentity(identity, { workspace: target, libraryId: args.libraryId,
+          return configured().cancelByIdentity(identity, { workspace: target, libraryId,
             session: key }, requestId);
         };
         const query = active.begin(key, args.mode ?? 'FAST', cancel, null, recancel);
@@ -640,8 +648,9 @@ export function definitions(client: KnowledgeClient | (() => KnowledgeClient),
           settled: facts => active.finish(key, query, facts),
         };
         try {
-          return await configured().search(target, args.libraryId, args.query, args.mode ?? 'FAST', signal,
+          const result=await configured().search(target, libraryId, args.query, args.mode ?? 'FAST', signal,
             key, observer);
+          return {...result,libraryId};
         } finally {
           // A `search` that never reached its own settlement (a caller abort inside the submission, for
           // instance) still has to retire its entry - but on the *default* decision, which keeps an
@@ -701,7 +710,7 @@ export function definitions(client: KnowledgeClient | (() => KnowledgeClient),
     {
       name: 'knowledge_read', description: READ_HELP,
       parameters: {
-        libraryId: { type: 'string', required: true },
+        libraryId: { type: 'string', description: 'Optional with a short ref, which already identifies its library. Required for a legacy handle or cursor if the session has no selected library.' },
         ref: { type: 'string', description: 'A short `kref-...` reference from a previous result. Two kinds exist and are not interchangeable: a **document** reference (`readRef`) identifies a file and may be combined with `startLine` to jump inside it; a **continuation** reference (`nextRef`) is bound to the position a window stopped at and must be sent alone. `readRefKind`/`nextRefKind` on the result says which is which. Exactly one of ref, fileHandle or cursor is required.' },
         fileHandle: { type: 'string', description: 'Legacy long service-signed file identifier from an older result. Prefer `ref`.' },
         cursor: { type: 'string', description: 'Legacy long continuation cursor from an older read. Prefer `ref` with `nextRef`. Combining this with `startLine` keeps the service\'s own precedence rule (the cursor wins, and the response warns READ_CURSOR_PRECEDENCE).' },
@@ -713,12 +722,13 @@ export function definitions(client: KnowledgeClient | (() => KnowledgeClient),
       }, output,
       presentCall: (args: any) => ({ card: 'generic', title: `读取原文：第 ${String(args?.startLine ?? '?')} 行起`, kind: 'read' }),
       presentResult: present('读取原文'),
-      execute: async (args: { libraryId: string; ref?: string; fileHandle?: string; cursor?: string;
+      execute: async (args: { libraryId?: string; ref?: string; fileHandle?: string; cursor?: string;
                               sourceVersion?: string; startLine?: number; cursorOrRef?: never;
                               maxChars?: number; maxLines?: number; overlapLines?: number }, exec: any) => {
         const target = workspace(exec);
         const key = session(exec, target);
-        selection.assertAllowed(key, args.libraryId);
+        let libraryId=args.libraryId??selection.get(key);
+        if(libraryId!==undefined)selection.assertAllowed(key,libraryId);
         // Argument validity is checked before anything else, including before a reference is resolved: a call
         // with an impossible `maxChars` is a malformed call whatever its identifier turns out to be, and the
         // model should be told about the range rather than about the reference.
@@ -751,6 +761,8 @@ export function definitions(client: KnowledgeClient | (() => KnowledgeClient),
               ? 'KNOWLEDGE_READ_REF_FOREIGN' : 'KNOWLEDGE_READ_REF_UNKNOWN',
             { detail: { layer: 'plugin', tool: 'knowledge_read', parameter: 'ref' } });
           }
+          libraryId=resolved.target.libraryId;
+          selection.assertAllowed(key,libraryId);
           if (resolved.target.kind === 'cursor') {
             // A continuation reference and a start line are two different instructions about where to start, and
             // the service resolves that conflict by silently preferring the cursor (READ_CURSOR_PRECEDENCE). The
@@ -782,11 +794,15 @@ export function definitions(client: KnowledgeClient | (() => KnowledgeClient),
               + 'read. Nothing was sent to the knowledge service.',
           });
         }
-        return configured().read(target, key, {
-          libraryId: args.libraryId, fileHandle, cursor,
+        if(!libraryId)throw new KnowledgeFailure('KNOWLEDGE_LIBRARY_NOT_SELECTED',{
+          detail:{layer:'plugin',tool:'knowledge_read'},message:'KNOWLEDGE_LIBRARY_NOT_SELECTED: name a visible library for this legacy handle or cursor.'
+        });
+        const result=await configured().read(target, key, {
+          libraryId, fileHandle, cursor,
           sourceVersion: args.sourceVersion,
           startLine, maxChars, maxLines, overlapLines,
         }, exec.signal);
+        return {...result,libraryId};
       },
     },
   ];
@@ -873,6 +889,11 @@ export function apply(ctx: any, config?: KnowledgeConfigLike): void {
   const active = new ActiveQueries();
   const libraryPanel=new LibraryPanel(selection,()=>resolveEndpoint(config));
   ctx.inject?.(['sessions'], (scoped: any)=>{libraryPanel.sessions=scoped.sessions;});
+  ctx.inject?.(['credentials'], (scoped: any)=>{
+    const credentials=scoped.credentials;
+    libraryPanel.credentials=credentials;
+    return ()=>{if(libraryPanel.credentials===credentials)libraryPanel.credentials=undefined;};
+  });
   registerPanelBridge(ctx, panelSettings, () => resolveEndpoint(config), undefined, active, id => selection.get(id) ?? null,libraryPanel);
   const refs = new ReferenceStore();
   // The window's main-Agent model-request ceiling, from the **process environment only**.
@@ -890,7 +911,7 @@ export function apply(ctx: any, config?: KnowledgeConfigLike): void {
   });
   for (const definition of definitions(client, selection, governor, ledger, refs, modelBudget, active)) ctx.tools.register(defineTool(definition as any));
   registerProtocol(ctx);
-  registerScopeCommand(ctx, selection, client);
+  registerScopeCommand(ctx, selection, client, libraryPanel);
   registerModelBudgetHook(ctx, modelBudget);
   if (typeof ctx?.on === 'function') ctx.on('dispose', () => refs.clear());
 }
@@ -942,7 +963,7 @@ function registerProtocol(ctx: any): void {
  * service so a typo is caught, and only then writes the session's selection.
  */
 function registerScopeCommand(ctx: any, selection: LibrarySelection,
-                              client: () => KnowledgeClient): void {
+                              client: () => KnowledgeClient, panel: LibraryPanel): void {
   if (typeof ctx?.inject !== 'function') return;
   ctx.inject(['commands'], (scoped: any) => {
     scoped.commands.register({
@@ -952,76 +973,50 @@ function registerScopeCommand(ctx: any, selection: LibrarySelection,
       // argument-bearing line for a command whose descriptor declares one; without it, typing
       // `/knowledge-use <id>` is submitted to the model as an ordinary prompt and the handler never runs.
       // Found by driving the real UI, and `tests/cards.test.mjs` now asserts the declaration.
-      input: { hint: '<libraryId> | none' },
-      recordInput: true,
+      input: { hint: '<库名称或 ID> | none' },
+      recordInput: false,
       handler: async (invocation: any) => {
         const agent = invocation?.agent;
         const key = agentSessionKey(agent);
         if (!key) return { kind: 'error', text: 'This command needs a session; it could not be resolved.' };
-        selection.observe(key,agentWorkspace(agent,key),agent?.session?.header?.createdAt);
-        const words = String(invocation?.rawInput ?? '').trim().split(/\s+/).filter(Boolean);
-        const requested = words[0] ?? '';
-        // Everything after the library id is **not** part of this command, and must not vanish silently.
-        // Observed in a real session: the operator typed `/knowledge-use literature-full-v2 <their question>`,
-        // the scope was applied, the question was dropped without a word, and it had to be typed again. The
-        // count is reported rather than the text - a command result is not a place to echo arbitrary input.
-        const ignored = words.length - 1;
-        const noteIgnored = (text: string): string => ignored > 0
-          ? `${text} The ${ignored} extra word${ignored === 1 ? '' : 's'} after it are not part of a library id `
-            + 'and were not used: send that text as an ordinary message.'
-          : text;
-        if (!requested) {
-          const current = selection.get(key);
-          // No id given is the common case - an operator types `/knowledge-use` to see what there is -
-          // and the previous answer was usage prose with no ids in it. Observed in a real session: the
-          // command was run bare, printed usage, and the conversation then answered from a *different*
-          // source entirely because nobody knew the id to type. So list what this session can actually
-          // reach, from the same workspace-scoped call the tools use. A failed lookup is reported as
-          // itself, never as "there are no libraries".
-          let available: Array<{ id: string; name?: string }> = [];
-          let lookup = '';
-          try {
-            available = await client().libraries(agentWorkspace(agent, key));
-          } catch (error) {
-            lookup = ` The library list could not be read: ${messageOf(error)}`;
-          }
-          const listed = available.length
-            ? `Available here: ${available.map(entry => entry.name ? `${entry.id} (${entry.name})` : entry.id).join(', ')}.`
-            : (lookup ? 'No library list is available.' : 'No library is configured for this session\'s directory.');
-          const scoped = current ? `This conversation is scoped to "${current}".` : 'No library is scoped to this conversation.';
-          return { kind: 'success', text: `${scoped}${listed}${lookup} Usage: /knowledge-use <libraryId> | none` };
-        }
-        if (requested.toLowerCase() === 'none') {
-          const previous = selection.clear(key);
-          return { kind: 'success', text: previous
-            ? noteIgnored(`Cleared the "${previous}" scope. Later calls must name a library again; the plugin no longer restricts them.`)
-            : 'No scope was set.' };
-        }
-        let libraries: Array<{ id: string; name?: string }>;
+        const workspace=agentWorkspace(agent,key);
+        const raw=String(invocation?.rawInput ?? '').replace(/^\s/,'');
+        const requested=raw.trim();
+        const choose=(reason:string, question='',matches:string[]=[])=>{
+          panel.openComposer(key,question,matches);
+          return {kind:'success',text:'选择本会话使用的知识库。'+reason};
+        };
         try {
-          libraries = await client().libraries(agentWorkspace(agent, key));
+          selection.observe(key,workspace,agent?.session?.header?.createdAt);
+          if(!requested)return choose('也可使用 /knowledge-use <库名称或 ID> | none。');
+          if(raw.length>32000)return {kind:'error',text:'参数过长。请将问题作为普通消息输入。'};
+          if(requested.toLowerCase()==='none'){
+            await selection.change(key,async()=>null);
+            return {kind:'success',text:'已清除本会话选库。之后的工具可显式指定当前工作区可见的知识库。'};
+          }
+          let chosen: string|undefined, remainder='', matches:string[]=[], empty=false;
+          await selection.change(key,async()=>{
+            const libraries=await client().libraries(workspace);
+            empty=!libraries.length;
+            const exactId=libraries.find(library=>library.id===requested);
+            if(exactId)return chosen=exactId.id;
+            matches=libraries.filter(library=>library.name?.normalize('NFC')===requested.normalize('NFC')).map(library=>library.id);
+            if(matches.length===1)return chosen=matches[0];
+            if(matches.length>1)return undefined;
+            const [first]=requested.split(/\s/,1);
+            if(first&&libraries.some(library=>library.id===first)&&first!==requested){
+              remainder=raw.trimStart().slice(first.length).replace(/^\s/,'');
+              return chosen=first;
+            }
+          });
+          if(remainder)return choose(`已选中 ${chosen}。可将命令后的问题放回输入框。`,remainder);
+          if(chosen)return {kind:'success',text:`Scoped this conversation to "${chosen}". 后续调用使用此库，已发出的调用继续。`};
+          if(matches.length>1)return choose('有多个同名库，请点选。','',matches);
+          return choose(empty?'当前工作区没有可见库。可将输入放回输入框。':'未匹配名称或 ID。可将输入放回输入框。',raw);
         } catch (error) {
-          return { kind: 'error', text: `Could not read the library list: ${messageOf(error)}` };
+          if(messageOf(error)==='SELECTION_BUSY')return {kind:'error',text:'正在确认本会话的选库，请稍后重试。'};
+          return choose('暂时无法确认选库。原选择已保留，可重试或将输入放回输入框。',raw);
         }
-        if (!libraries.length) {
-          // The empty answer is not "nothing is configured": it is "nothing is configured **for this
-          // directory**", and saying which directory and which rule turns a dead end into an action. Found by
-          // driving the installed instance, where the operator had opened the session one level below the
-          // library's declared workspace and the only text on screen was "Configured: (none configured)".
-          return { kind: 'error', text:
-            `No library is configured for this session's directory (${agentWorkspace(agent, key)}). A library is `
-            + 'listed when the session runs at or under the library\'s "workspace" and the library\'s "root" is '
-            + 'inside the session directory: open the session inside the library\'s workspace, or check '
-            + 'data/libraries.json if a library should already be here.' };
-        }
-        if (!libraries.some(library => library.id === requested)) {
-          const known = libraries.map(library => library.id).join(', ');
-          return { kind: 'error', text: `Unknown library "${requested}". Configured: ${known}` };
-        }
-        selection.use(key, requested);
-        return { kind: 'success', text: noteIgnored(
-          `Scoped this conversation to "${requested}". Later knowledge_* calls may use only this library; ` +
-          'calls already running are unaffected. Your own viewing is unchanged - the scope limits the model.') };
       },
     });
   });

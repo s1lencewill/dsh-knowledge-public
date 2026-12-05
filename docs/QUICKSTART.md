@@ -1,8 +1,8 @@
-# QUICKSTART — Windows personal knowledge-base Q&A (trial)
+# QUICKSTART — Windows personal knowledge-base Q&A
 
-**What this is.** *Windows 个人知识库辅助问答试用版，基于 Sirchmunk，无嵌入模型运行分支，提供可核验出处。*
+**What this is.** *Windows 个人知识库辅助问答，基于 Sirchmunk，提供可核验出处。*
 A DSH plugin plus a local Python service that answers questions from **your own** PDF/Markdown library and
-shows where each quoted sentence came from. It is a trial build, not a released product.
+shows where each quoted sentence came from.
 
 **What it is not.** It is not a search engine, not a literature reviewer, and not a claim that an answer is
 correct. See [LIMITATIONS.md](LIMITATIONS.md) — read that before you rely on anything it says.
@@ -15,8 +15,8 @@ correct. See [LIMITATIONS.md](LIMITATIONS.md) — read that before you rely on a
 |---|---|---|
 | **Windows 10/11** | the isolation path uses the Windows AppContainer | — |
 | **Node.js ≥ 24** | runs DSH, the plugin and the install/doctor/start/stop scripts | `node --version` |
-| **DSH 0.2.0-rc.2** (`@deepseek-ai/dsh`) | the host that loads the plugin; the version is exact, because the plugin declares its SDK peers at that version and DSH checks the peer itself (0.1.7 refused a mismatch at install time; 0.2 warns and requires an explicit `allow-version` exemption) | `dsh --version` |
-| **Miniconda Python 3.13** | tested base layout for the knowledge service and runtime | `python -c "import sys;print(sys.version)"` |
+| **DSH >=0.2.2-rc.1 <0.3.0-0** (`@deepseek-ai/dsh`) | the host that loads the plugin; the range is explicit because the Web/CLI host and the desktop app's bundled runtime are different 0.2.x lines (tested on 0.2.2-rc.1 and 0.2.3-alpha.2). DSH checks the range itself (0.1.7 refused a mismatch at install time; 0.2+ warns and requires an explicit `allow-version` exemption) | `dsh --version` |
+| **Python 3.13** | runs the knowledge service | `python -c "import sys;print(sys.version)"` |
 | **The pinned Python packages** | the service's imports | see step 2 |
 | **A model provider** | answers your questions; the engine also uses it for retrieval | a DeepSeek API key in DSH's credential store |
 | **The container runtime** | the service runs the engine with `isolation=required` and refuses to start without it | `doctor` tells you |
@@ -26,14 +26,12 @@ packages, so redistributing it has conditions this package does not take on — 
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md). The installer takes a runtime you name, or `doctor`
 reports it missing. Nothing here silently disables isolation instead.
 
-## 2. Prepare Python and the matching runtime
+## 2. Install the service's Python packages
 
 ```powershell
-python -m venv .venv
+py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r engine\requirements-win-py313.lock
 ```
-
-Use the intended Miniconda Python 3.13 shell and follow [RUNTIME-BUILD](RUNTIME-BUILD.md) from the matching public source tag; the npm archive does not contain build scripts or a runtime.
 
 The lock file pins all 96 distributions, including `sirchmunk==0.1.0`. If your Python is not 3.13 the service
 will refuse to start; `doctor` says so explicitly rather than running anyway.
@@ -204,7 +202,8 @@ installation and the data by default (`--remove-data` is the only thing that del
 
 ## 6. Add your own library
 
-The workbench now supports adding a folder: local preflight, explicit scope/provider consent, build, then select the library. Session selection and workspace defaults are separate; switching affects subsequent calls only. Check updates and confirm differences before changing authorization. Removing registration keeps originals. Windows Server CI does not verify this desktop workflow. The configuration fallback remains available below.
+Use the **添加知识库** folder wizard in **知识库** for the standard setup. The manual steps below are
+for maintaining a library prepared with the extraction and catalogue scripts.
 
 1. **Extract your PDFs to text with the page map.** The extractor is in this repository, not in the instance:
    `scripts/extract-literature.py` writes a text file plus an audit per PDF, and
@@ -225,10 +224,8 @@ visible to a session when **both** hold, compared per path component on the reso
 1. the session directory is at or under the library's `workspace`, and
 2. the library's `root` is at or under the session directory.
 
-In practice: open a session anywhere inside `C:\work\kb` — the workspace itself, `C:\work\kb\texts`, or a
-subdirectory of it — and the library is listed; open a session outside `C:\work\kb`, or in a sibling that does not
-contain the library's files, and it is not. A library whose `root` sits outside its own `workspace` is refused
-rather than offered.
+In this example, open the session in `C:\work\kb` or `C:\work\kb\texts` to see the library. A session
+outside the declared workspace or in a folder that does not contain the library root cannot see it.
 
 Then point the instance at it. A non-synthetic library is treated as real user data: the service requires an
 explicit authorisation for it and re-checks file hashes at query time, so a mistyped path fails loudly:
@@ -370,7 +367,42 @@ Markdown 回退窗口按结构和中英文查询特征选择原文；metadata �
 
 ## 从右栏添加或切换知识库
 
-手动打开右侧边栏 → 知识库 → **添加知识库**。输入当前会话工作区内的文件夹及名称，再点**本地预检**。资料目录不能包含插件自身的 data 目录，以免把生成物再导入自己。预检不外发、不调用模型、不写原件；确认目录、可见工作区及片段外发授权后，才会建立并校验知识库。建库后从顶部下拉选择用于本会话，或设为工作区默认。选库与 `/knowledge-use` 共用作用域；切换仅影响后续调用，在途查询及历史来源保持原库。
+手动打开右侧边栏 → 知识库 → **添加知识库**。在当前工作区浏览资料文件夹，点击 **选择此文件夹** 和 **本地预检**。同一目录可放 Markdown 和 PDF。逐文件检查可检索状态、缺少文字的页和待复核的页，确认可见范围及问答片段使用授权后建立知识库。从顶部下拉框将它用于当前会话。资料目录应与插件的 `data` 目录分开。
+
+可复现示例。选入一份包含图 1 及题注的 PDF 和一份 Markdown，提问「图 1 的图注给出的时间范围是多少？文中有没有给出峰值？」回答完成后点 **来源**，再点相应引用编号。右栏展示逐字摘录和有版本绑定的 PDF 原页。整页渲染保留矢量曲线、坐标轴和文字。可靠图框可用时会显示裁剪图，可切换到 **查看整页**。原件变化后请用 **检查更新** 重建并重新引用。旧来源卡仍能显示摘录和已记录的定位。
+
+默认建库无需 MinerU 账号。预检、发布和原页查看都在本机完成。Python 安装锁包含 `pypdfium2`，升级现有实例时请先在实例所用的 Python 3.13 环境安装新版锁里的依赖，并按本指南准备与新版匹配的隔离运行时。
+
+**扫描件和复杂图表**可从该库的 **增强解析 PDF** 处理。选一种方式和已登记的 PDF，先检查可用性，再预览文件、页数、去向和传输量，确认后开始。关闭或刷新页面后，从同一会话重新打开增强解析，可以查看已有任务。任务显示 **解析完成 · 待入库** 时，点 **查看结果并入库**，核对页码、图片和文字，再点 **确认入库**。入库结果页会列出库名和本次入库的 PDF。点 **返回解析任务** 可核对任务里的 **已入库** 状态。
+
+直接在右栏增强时，选择默认的 **MinerU 云端精准解析**。首次在 **配置 MinerU Token** 中保存个人 Token，凭据由 DSH 保管，仅用于知识库的云端解析。PDF 列表会标出已入库的资料，以及本会话中已解析、待入库的资料。勾选后点 **查看处理清单**，核对这次选择的解析设置和实际处理方式。需要上传时，先核对文件名、大小及目的地，再点 **确认上传并解析**，整份 PDF 会发送给 MinerU。已经入库的相同结果会沿用。整批都已入库时，可直接点 **完成** 并发起查询。普通 PDF 和 Markdown 继续走本地建库。
+
+结果包下载失败时，可以用相同的 PDF 和解析选项重新查看清单。仍有可查询的原任务时，清单会显示 **查看原任务** 和 **上传 0 份**，确认后继续取回结果。无法确认初次提交是否受理时，会阻止重传。
+
+官方任务的归档有时附带重新保存过的 PDF。知识库在核对原任务和本地原件版本后，对比这份副本的逐页尺寸、方向、渲染像素和抽取文字。通过后才沿用可核实的页码，原页预览仍打开本地原件。页面明确不一致时拒绝结果。无法完成逐页核验时，增强内容只按文本行号定位，原生页码仍保留。
+
+三种方式读取实例 `data/mineru-providers.json`，配置后可在右栏重新检查，无需重启后端。示例中的目录和端口请按实际安装替换，只配置计划使用的方式。
+
+```json
+{
+  "dsh-pdf-mineru": {
+    "packagePath": "C:/DSH/profiles/desktop/node_modules/dsh-pdf-mineru",
+    "cacheRoot": "C:/DSH/cache/pdf-mineru"
+  },
+  "local-mineru": {"url": "http://127.0.0.1:8000", "tier": "standard", "deploymentId": "local-standard-v1"},
+  "official-mineru-mcp": {"url": "http://127.0.0.1:8001/mcp", "mode": "flash", "deploymentId": "official-flash-v1"}
+}
+```
+
+- **MinerU PDF 阅读**（安装包名 `dsh-pdf-mineru`）。在当前对话中用这个插件读取 PDF 的结构化解析结果。回到知识库右栏，勾选处理过的 PDF，点 **预览导入**。每批最多 8 份，复用已有结果时上传 0 份。面板会区分原页查看、结构化解析、后台作业和认证失败，并列出缺少结果的文件。官方 Token 过期时，请在 **插件 → MinerU PDF 阅读 → 服务与解析** 更新凭据，再从该插件发起解析。若要导入其他对话的一份已知结果，可展开 **高级 · 手工导入单份结果**，填入产物路径中 `results/sha256/分片/` 后面的 64 位目录名。应用后，增强文本随所选知识库生成新版本，原件文件夹不生成副本。
+- **本地 MinerU**。在 `127.0.0.1` 启动 MinerU 4.1 的 `mineru-kit api-server`，保留 OpenAPI 并准备好所选档位的模型。当前支持无需鉴权的 V1 Tasks 监听器，上传和结果获取限制在同一个回环地址。页面以服务返回值报告推理去向，标准接口没有透露时显示未确认；即使先发到本机服务也请核对其推理配置。已知任务可用相同文件和选项重新预览，继续查询原任务，避免重传。
+- **官方 MinerU MCP**。在本机以 `mineru-open-mcp --transport streamable-http --host 127.0.0.1 --port 8001` 启动服务。MCP 进程自行保管凭据，与知识库后端共享本机文件系统。Flash 支持内联或落盘 Markdown；精确模式收到可核验的本地产物才会采用图片和页码。知晓整份 PDF 将送往 MinerU 后再确认。MCP 未提供可查询的任务 ID 时，超时会标为受理未知，插件不会重传。
+
+`deploymentId` 用于区分解析器配置。更换模型、部署或授权方式时请更换标识并重新预览。已导入内容中没有可信映射的部分按文本行号引用。
+
+**导入本地结果包**仍可从增强解析窗口进入。手工 ZIP 或 Markdown 放在工作区内、资料目录之外。对于缺少可信生成记录的手工结果，增强文字只按行号定位，即使 ZIP 中另附一份同名或字节相同的 PDF。已登记 PDF 的原生摘录仍使用原生页码映射。
+
+没有可写的 DSH 凭据存储时，可由实例维护者通过 `DSH_KNOWLEDGE_MINERU_TOKEN` 或实例 `data/mineru-token.txt` 配置云端解析。之前通过旧版入口创建的任务可在 **兼容入口 → 查看旧版云端任务** 中查看。
 
 默认仅对之后新建的会话生效，恢复旧会话保留其选择。实例 profile 配置 `tokenFile` 时，选择和默认保存在 token 文件同目录的 `library-selection.json`；仅配置环境变量 token 的开发 profile 没有持久路径，界面会明确提示仅在本次宿主运行期间保留。文件不可读时不会覆盖它或套用其他默认。
 

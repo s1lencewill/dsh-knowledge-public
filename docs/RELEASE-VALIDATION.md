@@ -1,4 +1,4 @@
-# Alpha release validation
+# Windows release validation
 
 The release is identified by exact source commit, npm version, archive SHA256 and matching build identity. Install the actual published archive, not a newly repacked approximation. Removing private:true or editing publication metadata changes package bytes and requires renewed audit and acceptance.
 
@@ -10,4 +10,8 @@ Windows Server CI is not desktop interaction acceptance, a logon test, a non-adm
 
 The host/backend/browser compare frozen build identities and validate runtime inputs. These are consistency checks, not signatures. A process must restart after its code changes. Mismatches block business requests and retain health/cancellation; never quietly turn off AppContainer isolation.
 
-npm account publishing may require interactive 2FA. Authentication identity alone does not prove a successful write. Use the alpha dist-tag explicitly and verify the registry's exact version and downloaded archive after publication. Do not weaken account security to publish.
+npm account publishing may require interactive 2FA. Verify the registry's exact version, channel and downloaded archive after publication. Use the alpha dist-tag for prereleases and latest for the verified stable release.
+
+## DEEP regression
+
+The reproduced failure came from a ReAct input over the existing 64 KiB proxy limit, followed by a worker error handler that imported a parent-only module. The worker exited before writing its result. Regressions cover escaped UTF-8 request sizing, preservation of the question and instructions, and a structured result when the parent's rejection reaches the worker. The original failure was replayed with recorded responses in a local AppContainer, without calling a model provider. These checks measure execution and error reporting. Answer quality and general retrieval coverage are outside their scope.

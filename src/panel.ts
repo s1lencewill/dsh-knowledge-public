@@ -10,6 +10,31 @@ import { ActiveQueries, type QueryStatus } from './operations.js';
 import { LIBRARY_CODES, type LibraryPanel } from './library-panel.js';
 
 const sessionValid = (value: unknown): value is string => typeof value === 'string' && /^session-[a-zA-Z0-9_-]{1,100}$/.test(value);
+
+/**
+ * The host's own Host/Origin + authenticated-peer fence for this request.
+ *
+ * DSH 0.2.2 exposed it as `connection.requestRejection(req)` returning a status. 0.2.3 removed that
+ * method and moved the same fence into the web server's `webserver/authorize` pipeline: unauthenticated
+ * requests are answered `401 dsh web authentication required` before any route handler runs, so a route
+ * that is reached at all has already passed the fence. Reading only the retired method made every panel
+ * request throw inside the route, and the host turned that into a bodyless 400 - the panel showed
+ * "状态接口不可用" while the tools worked.
+ *
+ * 0.2.3's `connection.admit(req)` is not a drop-in replacement here: it runs the credential providers
+ * again on a raw node request and returns 503 when one of them cannot judge it, which rejects requests
+ * the pipeline already authenticated.
+ * @param connection - the injected connection service.
+ * @param request - the raw node request.
+ * @returns the HTTP status to refuse with, or undefined to admit.
+ */
+export function fenceRejection(connection: any, request: IncomingMessage): number | undefined {
+  if (typeof connection?.requestRejection === 'function') {
+    try { return connection.requestRejection(request); } catch { return 503; }
+  }
+  // No request-level fence on this host: its web-server pipeline owns the fence (0.2.3+).
+  return undefined;
+}
 export class PanelSettings {
   private values = new Map<string, number>();
   readable = true;
@@ -144,14 +169,19 @@ export function registerPanelBridge(ctx: any, settings: PanelSettings, endpoint:
     if (typeof child.effect !== 'function') return;
     child.effect(() => child.webServer.register({ kind: 'exact', path: '/knowledge-panel',
       handler: async (req: IncomingMessage, res: ServerResponse) => {
-        const rejection = child.connection.requestRejection(req);
+        const rejection = fenceRejection(child.connection, req);
         if (rejection !== undefined) { res.statusCode = rejection; res.end(); return; }
-        // Settings mutation additionally requires an explicit same-origin browser request.
-        if (req.method === 'POST' && req.headers.origin !== `http://${req.headers.host}` && req.headers.origin !== `https://${req.headers.host}`) {
-          res.statusCode = 403; res.end(); return;
-        }
         const send = (status: number, body: unknown) => { res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(body)); };
         if (req.method !== 'GET' && req.method !== 'POST') { send(405, { code: 'METHOD_NOT_ALLOWED' }); return; }
+        if (req.method === 'POST') {
+          const { origin, host } = req.headers;
+          // DSH Desktop authenticates its application origin, then strips Origin when proxying to the host.
+          // A non-simple header distinguishes these requests from forms. This route rejects CORS preflights.
+          const originAllowed = origin === undefined
+            ? req.headers['x-knowledge-panel-request'] === '1'
+            : typeof host === 'string' && (origin === `http://${host}` || origin === `https://${host}`);
+          if (!originAllowed) { send(403, { code: 'PANEL_ORIGIN_REFUSED' }); return; }
+        }
         const sessionId = new URL(req.url!, 'http://localhost').searchParams.get('sessionId');
         if (!sessionValid(sessionId)) { send(400, { code: 'INVALID_SESSION' }); return; }
         if (req.method === 'POST') {

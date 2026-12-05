@@ -12,7 +12,7 @@ const list = registered[3];
 const read = registered[4];
 assert.ok(read.parameters.properties.ref, 'a read identifies its file with the short reference a result carried');
 assert.ok(read.parameters.properties.fileHandle, 'the long spelling stays declared for older transcripts');
-assert.ok(!read.parameters.required.includes('ref') && !read.parameters.required.includes('fileHandle'),
+assert.ok(!(read.parameters.required??[]).includes('ref') && !(read.parameters.required??[]).includes('fileHandle'),
   'neither identifier spelling is schema-required: exactly one of the three is checked in the body');
 assert.ok(read.parameters.properties.cursor, 'continuation goes through the server cursor');
 assert.ok(list.parameters.properties.offset && list.parameters.properties.limit

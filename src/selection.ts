@@ -26,6 +26,8 @@ export class LibrarySelection {
   private readonly chosen = new Map<string, string>();
 
   private pins = new Map<string, string | null>();
+  private inherited = new Set<string>();
+  private pending = new Set<string>();
   private defaults = new Map<string, {id: string; since: number}>();
   readable = true;
   private durable: any = null;
@@ -34,15 +36,16 @@ export class LibrarySelection {
     try { if(file && existsSync(file)) {
       const value = JSON.parse(readFileSync(file,'utf8'));
       if(!value || value.version!==1 || !Array.isArray(value.sessions) || !Array.isArray(value.defaults))throw Error();
-      for(const [key,id] of value.sessions.slice(-max)) {
+      for(const [key,id,origin] of value.sessions.slice(-max)) {
         if(typeof key!=='string' || (id!==null && typeof id!=='string'))throw Error();
         this.pins.set(key,id);if(id!==null)this.chosen.set(key,id);
+        if(id!==null&&origin==='workspace-default')this.inherited.add(key);
       }
       for(const [key,record] of value.defaults.slice(-max)) {
         if(typeof key!=='string' || typeof record.id!=='string' || !Number.isFinite(record.since))throw Error();
         this.defaults.set(key,record);
       }
-    }} catch {this.readable=false;this.pins.clear();this.chosen.clear();this.defaults.clear();}
+    }} catch {this.readable=false;this.pins.clear();this.chosen.clear();this.defaults.clear();this.inherited.clear();}
     this.durable=this.capture();
   }
   private workspaceKey(workspace: string) {const key=resolve(workspace);return process.platform==='win32'?key.toLowerCase():key;}
@@ -60,25 +63,27 @@ export class LibrarySelection {
     const value=this.defaults.get(this.workspaceKey(workspace));
     // An unobserved restored session never acquires a default installed after its creation.
     const id=value && typeof createdAt==='number' && createdAt>=value.since?value.id:null;
-    this.pins.set(session,id);if(id!==null)this.chosen.set(session,id);
+    this.pins.set(session,id);if(id!==null){this.chosen.set(session,id);this.inherited.add(session);}
     this.trim();this.save();
   }
   private trim() {
-    while(this.pins.size>this.max){const key=this.pins.keys().next().value!;this.pins.delete(key);this.chosen.delete(key);}
+    while(this.pins.size>this.max){const key=this.pins.keys().next().value!;this.pins.delete(key);this.chosen.delete(key);this.inherited.delete(key);}
   }
-  private capture() {return {chosen:[...this.chosen],pins:[...this.pins],defaults:[...this.defaults]};}
+  private capture() {return {chosen:[...this.chosen],pins:[...this.pins],defaults:[...this.defaults],inherited:[...this.inherited]};}
   private save() {
     if(!this.readable)throw Error('SELECTION_FILE_UNREADABLE');
     if(!this.file){this.durable=this.capture();return;}
     const temp=this.file+'.tmp';
     try {
-      writeFileSync(temp,JSON.stringify({version:1,sessions:[...this.pins],defaults:[...this.defaults]}),'utf8');renameSync(temp,this.file);
+      const sessions=[...this.pins].map(([key,id])=>this.inherited.has(key)?[key,id,'workspace-default']:[key,id]);
+      writeFileSync(temp,JSON.stringify({version:1,sessions,defaults:[...this.defaults]}),'utf8');renameSync(temp,this.file);
       this.durable=this.capture();
     } catch {
       this.chosen.clear();this.pins.clear();this.defaults.clear();
       for(const [k,v] of this.durable.chosen)this.chosen.set(k,v);
       for(const [k,v] of this.durable.pins)this.pins.set(k,v);
       for(const [k,v] of this.durable.defaults)this.defaults.set(k,v);
+      this.inherited=new Set(this.durable.inherited);
       try{rmSync(temp,{force:true});}catch{}
       throw Error('SELECTION_NOT_SAVED');
     }
@@ -89,6 +94,21 @@ export class LibrarySelection {
     return this.chosen.get(session);
   }
 
+  origin(session: string): 'workspace-default'|'session'|null {
+    return !this.chosen.has(session)?null:this.inherited.has(session)?'workspace-default':'session';
+  }
+
+  /** A scope change is committed only after validation and only once per session. */
+  async change(session: string, resolve: () => Promise<string|null|undefined>): Promise<void> {
+    if(this.pending.has(session))throw Error('SELECTION_BUSY');
+    this.pending.add(session);
+    try {
+      const id=await resolve();
+      if(id===null)this.clear(session);
+      else if(id!==undefined)this.use(session,id);
+    } finally {this.pending.delete(session);}
+  }
+
   /** Scope `session` to `libraryId` for its later calls. Returns the previous value, if any. */
   use(session: string, libraryId: string): string | undefined {
     if(!this.readable)throw Error("SELECTION_FILE_UNREADABLE");
@@ -97,6 +117,7 @@ export class LibrarySelection {
     // insertion order stale.
     this.chosen.delete(session);
     this.chosen.set(session, libraryId);
+    this.inherited.delete(session);
     this.pins.delete(session);this.pins.set(session,libraryId);this.trim();this.save();
     while (this.chosen.size > this.max) {
       const oldest = this.chosen.keys().next();
@@ -111,6 +132,7 @@ export class LibrarySelection {
     if(!this.readable)throw Error("SELECTION_FILE_UNREADABLE");
     const previous = this.chosen.get(session);
     this.chosen.delete(session);
+    this.inherited.delete(session);
     this.pins.delete(session);this.pins.set(session,null);this.trim();this.save();
     return previous;
   }
@@ -128,6 +150,9 @@ export class LibrarySelection {
    * something the caller did not ask for would answer a question nobody asked.
    */
   assertAllowed(session: string, libraryId: string): void {
+    if(this.pending.has(session))throw new KnowledgeFailure('KNOWLEDGE_LIBRARY_NOT_SELECTED', {
+      detail:{layer:'plugin'},message:'KNOWLEDGE_LIBRARY_NOT_SELECTED: a user library selection is awaiting confirmation. Stop this knowledge call.'
+    });
     const selected = this.chosen.get(session);
     if (selected === undefined || selected === libraryId) return;
     // A structured refusal carrying no text at all: a library id is free text, so it does not go into the

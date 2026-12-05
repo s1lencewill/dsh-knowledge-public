@@ -26,6 +26,7 @@ The script never writes outside `--out`, never modifies a PDF, and prints struct
 """
 import argparse
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -676,10 +677,12 @@ def compare(old_text, new_text):
     }
 
 
-def render(pdf, identifier, ocr_pages=None, old_text=None):
+def render(pdf, identifier, ocr_pages=None, old_text=None, *, original=None, page_limit=None):
     from pypdf import PdfReader
-    reader = PdfReader(str(pdf))
-    body, paragraph_body, page_map, audits, flags = [], [], [], [], []
+    reader = PdfReader(BytesIO(original) if original is not None else str(pdf))
+    if page_limit is not None and len(reader.pages) > page_limit:
+        raise ValueError('PDF_PAGE_LIMIT')
+    body, paragraph_body, page_map, audits, flags, sources = [], [], [], [], [], []
     line_number = 0
     for index, page in enumerate(reader.pages, start=1):
         lines, page_flags = page_lines(page)
@@ -691,6 +694,11 @@ def render(pdf, identifier, ocr_pages=None, old_text=None):
         for line in lines:
             line_number += 1
             body.append(line["text"])
+            kind = 'caption' if line['isCaption'] else 'native-text'
+            if sources and sources[-1]['type'] == kind and sources[-1]['endLine'] == line_number - 1:
+                sources[-1]['endLine'] = line_number
+            else:
+                sources.append({'type': kind, 'startLine': line_number, 'endLine': line_number})
         paragraph_body.extend(paragraph_join(lines))
         page_map.append({"page": index, "startLine": start, "endLine": line_number,
                          "characters": audit["characters"], "nonWhitespace": audit["nonWhitespace"],
@@ -721,10 +729,11 @@ def render(pdf, identifier, ocr_pages=None, old_text=None):
         "extractor": EXTRACTOR, "extractorVersion": VERSION,
         "parameters": {"lineTolerance": LINE_TOLERANCE, "marginFraction": MARGIN_FRACTION,
                        "columnMinShare": COLUMN_MIN_SHARE, "columnMinGutter": COLUMN_MIN_GUTTER},
-        "pdf": Path(pdf).name, "pdfSHA256": sha256_file(pdf), "pdfBytes": Path(pdf).stat().st_size,
+        "pdf": Path(pdf).name, "pdfSHA256": digest(original) if original is not None else sha256_file(pdf),
+        "pdfBytes": len(original) if original is not None else Path(pdf).stat().st_size,
         "text": identifier, "textSHA256": digest(text.encode("utf-8")),
         "textBytes": len(text.encode("utf-8")),
-        "pages": page_map, "pageAudits": audits, "flags": flags,
+        "pages": page_map, "pageAudits": audits, "flags": flags, "contentSources": sources,
         "singleCharLines": sum(item["singleCharLines"] for item in page_map),
         "replacementChars": sum(item["replacementChars"] for item in page_map),
         "privateUseChars": sum(item["privateUseChars"] for item in page_map),

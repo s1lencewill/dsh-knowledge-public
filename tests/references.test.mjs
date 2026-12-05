@@ -220,7 +220,7 @@ test('a continuation reference resolves to the cursor, and the next window conti
   assert.equal(reads[1].request.fileHandle, undefined);
 });
 
-test('search evidence is short-referenced even though a query result names no library', async () => {
+test('search evidence is short-referenced in the library confirmed by the plugin', async () => {
   // The exact defect the recorded session exposed (turn 4): `knowledge_search` returned `fileHandle` and no
   // `readRef`, so the model had to carry a 320-character token into the next call - and the read it produced
   // was the only one in the session that needed a long handle. The scope is the *call's* library, not a field
@@ -228,7 +228,7 @@ test('search evidence is short-referenced even though a query result names no li
   const { client } = fakeClient();
   const tools = harness(client);
   const summary = await tools.get('knowledge_search').execute({ libraryId: 'lib', query: 'q' }, exec());
-  assert.ok(!('libraryId' in summary), 'the fixture must stay in the real shape: no libraryId on a query result');
+  assert.equal(summary.libraryId,'lib');
   assert.equal(summary.evidence[0].fileHandle, undefined, 'the long spelling must not reach the model');
   assert.ok(isReferenceId(summary.evidence[0].readRef), 'search evidence must carry a short reference');
   assert.equal(summary.evidence[0].readRefKind, 'document');
@@ -249,6 +249,9 @@ test('every emitted reference declares its kind, and the guide says which may ta
   const window = await tools.get('knowledge_read').execute({ libraryId: 'lib', ref: search.evidence[0].readRef }, context);
   assert.equal(window.readRefKind, 'document', 'a read window names its own file');
   assert.equal(window.nextRefKind, 'continuation', 'and the continuation it returns is a different kind');
+  assert.deepEqual(window.continueWith,{ref:window.nextRef});
+  const next=await tools.get('knowledge_read').execute(window.continueWith,context);
+  assert.equal(next.libraryId,'lib');
   assert.match(window.referenceGuide, /must not be combined with `startLine`/);
 });
 

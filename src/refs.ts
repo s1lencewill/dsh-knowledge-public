@@ -53,7 +53,7 @@ export interface ReferenceTarget {
 /** The scope a lookup is made in. A mismatch is a refusal, never a re-point. */
 export interface ReferenceScope {
   workspace: string;
-  libraryId: string;
+  libraryId?: string;
   session: string;
 }
 
@@ -157,7 +157,7 @@ export class ReferenceStore {
     if (!entry) return { ok: false, reason: 'unknown' };
     const target = entry.target;
     if (target.session !== scope.session || target.workspace !== scope.workspace
-      || target.libraryId !== scope.libraryId) {
+      || (scope.libraryId!==undefined && target.libraryId !== scope.libraryId)) {
       return { ok: false, reason: 'foreign' };
     }
     this.entries.delete(id);

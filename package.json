@@ -1,6 +1,6 @@
 {
   "name": "@s1lencewill/dsh-knowledge",
-  "version": "0.1.0-alpha.10",
+  "version": "0.1.0",
   "description": "DSH knowledge-base plugin backed by a managed Sirchmunk service",
   "type": "module",
   "main": "lib/index.js",
@@ -30,12 +30,10 @@
     "docs/VERSION-AND-DEPENDENCIES.md",
     "docs/RUNTIME-BUILD.md",
     "cordis.patch.yml",
-    "LICENSE-DRAFT.md",
     "THIRD-PARTY-NOTICES.md",
     "README.md",
     "VERSION",
     "RELEASE-MANIFEST.json",
-    "docs/PRIVATE-BETA.md",
     "tools/rga/SOURCE.json",
     "docs/PRIVACY.md",
     "docs/ALPHA-READINESS.md",
@@ -70,8 +68,8 @@
     "release:audit": "node scripts/package-release.mjs audit"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-tools": "0.2.0-rc.2"
+    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.1 <0.3.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.1 <0.3.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-tools": {
@@ -82,16 +80,25 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-llm": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-session-format-v3-to-v4": "0.2.0-rc.2",
-    "@deepseek-ai/dsh-tools": "0.2.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-session-format-v3-to-v4": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.2",
     "@types/node": "^24.0.0",
+    "semver": "^7.8.6",
     "typescript": "^5.9.0"
   },
   "engines": {
     "node": ">=24"
   },
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/s1lencewill/dsh-knowledge-public.git"
+  },
+  "homepage": "https://github.com/s1lencewill/dsh-knowledge-public#readme",
+  "bugs": {
+    "url": "https://github.com/s1lencewill/dsh-knowledge-public/issues"
+  },
   "keywords": [
     "dsh-plugin",
     "knowledge-base",
@@ -101,14 +108,6 @@
   ],
   "publishConfig": {
     "access": "public",
-    "tag": "alpha"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/s1lencewill/dsh-knowledge-public.git"
-  },
-  "homepage": "https://github.com/s1lencewill/dsh-knowledge-public#readme",
-  "bugs": {
-    "url": "https://github.com/s1lencewill/dsh-knowledge-public/issues"
+    "tag": "latest"
   }
 }

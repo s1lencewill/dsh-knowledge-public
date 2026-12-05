@@ -1,4 +1,4 @@
-/** Build and audit a private candidate from two actual npm archives. Never publishes. */
+/** Build and audit a candidate from two actual npm archives. Never publishes. */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, basename } from 'node:path';
@@ -50,7 +50,7 @@ export function prepare(out, { allowDirty = false } = {}) {
   const packed = npm(['pack', '--json', '--ignore-scripts', '--pack-destination', out], stage)[0];
   const archive = join(out, packed.filename);
   const audit = auditArchive(archive);
-  const report = { ...audit, manifest: undefined, provenance: origin, channel: 'private-candidate',
+  const report = { ...audit, manifest: undefined, provenance: origin, channel: manifest.channel,
     betaGate: 'pending-clean-windows-and-interaction-acceptance', publicRelease: false };
   writeFileSync(join(out, 'audit.json'), JSON.stringify(report, null, 2) + '\n');
   writeFileSync(join(out, 'SHA256SUMS'), audit.archiveSHA256 + '  ' + basename(archive) + '\n');

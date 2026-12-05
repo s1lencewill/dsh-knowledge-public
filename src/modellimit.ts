@@ -45,7 +45,7 @@
  * the window is a test.
  */
 import { closeSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { LlmError } from '@deepseek-ai/dsh-llm';
+import { LlmError, type BuiltinLlmFailureCode } from '@deepseek-ai/dsh-llm';
 
 /** The configured ceiling, or 0 for "no ceiling". Set by the test window, not by this code. */
 export const MAX_AGENT_REQUESTS_ENV = 'DSH_KNOWLEDGE_MAX_AGENT_REQUESTS';
@@ -70,6 +70,20 @@ export const MAX_TRACKED_OUTCOMES = 1000;
 
 /** Why a request did not become a provider request. */
 export const BUDGET_EXHAUSTED = 'AGENT_REQUEST_BUDGET_EXHAUSTED';
+
+/**
+ * The ceiling refusal as an `LlmError` carrying this plugin's own code.
+ *
+ * DSH 0.2.2 typed `LlmError`'s constructor code as its built-in provider taxonomy. The constructor still
+ * validates only that the code is a non-empty string, and the SDK's own `LlmError.fromFailure` re-raises a
+ * code from another provider behind exactly this cast ("the built-in type constrains only codes raised
+ * here"). The custom code is deliberate, not an oversight: the host retry policy can only repeat a code
+ * named in the provider's `retryableCodes`, so a ceiling a retry could bounce off - spending more requests
+ * than the window allows - cannot happen by accident.
+ */
+function budgetRefusal(message: string): LlmError {
+  return new LlmError(message, BUDGET_EXHAUSTED as BuiltinLlmFailureCode);
+}
 
 /** How long to wait for the ledger lock before refusing. Short: this is a byte-sized file, not work. */
 const QUOTA_LOCK_TIMEOUT_MS = 2000;
@@ -434,7 +448,7 @@ export class ModelRequestBudget {
       // A typed, dedicated code: `dsh-llm-retry` only retries a failure whose code is in the provider's
       // `retryableCodes`, and this one never is. A ceiling a retry could bounce off would spend more
       // requests than the window allows - which is the whole failure this class exists to prevent.
-      throw new LlmError(decision.reason ?? BUDGET_EXHAUSTED, BUDGET_EXHAUSTED);
+      throw budgetRefusal(decision.reason ?? BUDGET_EXHAUSTED);
     }
     return this.observe(next(), decision.chars);
   }
@@ -448,7 +462,7 @@ export class ModelRequestBudget {
       return this.refusalStream(error as LlmError);
     }
     if (!decision.allowed) {
-      return this.refusalStream(new LlmError(decision.reason ?? BUDGET_EXHAUSTED, BUDGET_EXHAUSTED));
+      return this.refusalStream(budgetRefusal(decision.reason ?? BUDGET_EXHAUSTED));
     }
     return this.observe(next(), decision.chars);
   }

@@ -61,7 +61,10 @@ def main():
         checkpoint("ENGINE_RETURNED")
     except Exception as error:
         from runtime import safe_error
-        (state / "entry-traceback.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        try:
+            (state / "entry-traceback.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        except OSError:
+            pass  # A failed diagnostic write must never replace the result with a process exit.
         # The parent deletes the job directory (and with it the traceback) when the job ends, so an
         # import that the pruned runtime is missing has to be named in the result itself. Import
         # messages are safe ("No module named 'scipy'"); any other class is reported by name only.

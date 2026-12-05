@@ -151,7 +151,9 @@ const settled = (sources) => ({
 // ------------------------------------------------------------------ registration
 
 test('the bundle registers each knowledge tool into the keyed Tool slot', () => {
-  const entries = registrations();
+  const registered = registrations();
+  assert.equal(registered.filter(entry=>entry.slot==='conversation.input.left'&&entry.spec.id==='knowledge-library-picker').length,1);
+  const entries = registered.filter(entry=>entry.slot==='tool.call.toolview');
   assert.equal(entries.length, 5);
   for (const entry of entries) assert.equal(entry.slot, 'tool.call.toolview');
   // All five, `knowledge_list_libraries` included: this component owns the whole row for each name it
@@ -613,7 +615,7 @@ test('the bundle only fetches the host panel bridge and holds no service secret'
   const fetches = [...sourceCode.replace('globalThis.fetch(input,', 'globalThis.forward(input,').matchAll(/fetch\(([^,]+)/g)].map(match => match[1]);
   // Every browser request goes to the host's own panel bridge, which holds the credential; the browser half
   // never addresses the service itself. The count is asserted so a new request cannot be added silently.
-  assert.equal(fetches.length, 7);
+  assert.equal(fetches.length, 5);
   assert.ok(fetches.every(value => value.startsWith("'/knowledge-panel?sessionId='")));
   // The prose may explain the boundary; the code is what must not cross it.
   assert.match(sourceText, /Bearer token/, 'the reason the panel holds no token is documented');

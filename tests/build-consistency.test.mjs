@@ -54,6 +54,9 @@ test('rendered browser bridge sends only public build identity, never service to
  new Function('window',source)({__ModuleLoader__:{load:spec=>{api=spec.factory(()=>({createElement(){}}));}}});
  await api.bridgeFetch('/knowledge-panel?sessionId=session-test',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
  assert.equal(actual.opts.headers.get('X-Knowledge-Client-Build'),id);assert.equal(actual.opts.headers.get('Authorization'),null);
+ assert.equal(actual.opts.headers.get('X-Knowledge-Panel-Request'),'1');
+ await api.bridgeFetch('/knowledge-panel?sessionId=session-test');
+ assert.equal(actual.opts.headers.get('X-Knowledge-Panel-Request'),null);
  }finally{globalThis.fetch=original;}
 });
 import {buildIdentity} from '../scripts/build-identity.mjs';

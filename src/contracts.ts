@@ -121,6 +121,10 @@ export interface QueryResult {
   answer: string;
   evidence: Evidence[];
   warnings: string[];
+  /** Optional title-only leads from the authenticated catalogue; no excerpt or citation. */
+  relatedDocuments?: Array<{ title: string; documentId?: string; source: 'catalogue-title'; sourceVersion: string;
+    engineCandidate: boolean; fileHandle?: string; readRef?: string }>;
+  relatedDocumentsNote?: string;
   /** The per-turn accounting this call was made under. Added by the plugin; never by the service. */
   budget?: TurnBudget;
 }

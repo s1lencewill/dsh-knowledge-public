@@ -1,8 +1,23 @@
 """Process-local dependency and proxy compatibility, without changing parent settings."""
 import ipaddress
+import json
 import os
 from pathlib import Path
 import shutil
+
+MAX_MODEL_REQUEST_BYTES = 64 * 1024
+
+
+def model_request_size(request):
+    """Count the UTF-8 JSON body used by the pipe and the parent's size gate."""
+    return len(json.dumps(request, ensure_ascii=False).encode("utf-8"))
+
+
+class SnapshotCapacityError(Exception):
+    """Fail closed: no partial manifest may be searched after exceeding a limit."""
+    def __init__(self, dimension, limit):
+        self.dimension, self.limit = dimension, limit
+        super().__init__(f"LIBRARY_CAPACITY_EXCEEDED: {dimension} limit={limit}; query rejected")
 
 
 def normalize_no_proxy(value):
@@ -118,7 +133,7 @@ class ModelProxyRejected(RuntimeError):
     """Only fixed protocol codes may survive the untrusted engine's error boundary."""
     CODES = frozenset({"REQUEST_TOO_LARGE", "BAD_REQUEST", "FORBIDDEN_PARAMETER",
                        "CALL_BUDGET_EXHAUSTED", "TOKEN_BUDGET_EXHAUSTED", "DEADLINE_EXCEEDED",
-                       "JOB_CANCELLED", "JOB_FINISHED", "PROVIDER_ERROR", "INTERNAL_ERROR"})
+                       "JOB_CANCELLED", "JOB_FINISHED", "PROVIDER_ERROR", "INTERNAL_ERROR", "QUOTA_EXHAUSTED"})
 
     def __init__(self, code):
         self.code = code if isinstance(code, str) and code in self.CODES else "MODEL_PROXY_ERROR"
@@ -126,7 +141,6 @@ class ModelProxyRejected(RuntimeError):
 
 
 def safe_error(error):
-    from evidence import SnapshotCapacityError
     if isinstance(error, SnapshotCapacityError):
         return str(error)
     if isinstance(error, ModelProxyRejected):

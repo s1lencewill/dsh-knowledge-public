@@ -224,6 +224,16 @@ def field(record, name):
     return value if isinstance(value, str) else ""
 
 
+def file_names(record):
+    return [name.replace("\\", "/").rsplit("/", 1)[-1]
+            for name in (field(record, "fileName"), field(record, "sourceFile")) if name]
+
+
+def filename_key(name):
+    stem, dot, suffix = normalise(name).rpartition(".")
+    return stem.rstrip() + dot + suffix.strip() if dot else suffix
+
+
 def score_record(record, query):
     """(score, matched aspects, mismatches) for one catalogue record against one query."""
     score, matched, mismatched = 0.0, [], []
@@ -251,15 +261,18 @@ def score_record(record, query):
                     score += 0.3 * overlap
                     matched.append("title-weak")
     if query.get("fileName"):
-        wanted = normalise(Path(query["fileName"]).name)
-        candidate = normalise(field(record, "fileName"))
-        if wanted and candidate:
-            if wanted == candidate:
-                score += 0.9
-                matched.append("filename-exact")
-            elif wanted in candidate:
-                score += 0.5
-                matched.append("filename-partial")
+        name = query["fileName"].replace("\\", "/").rsplit("/", 1)[-1]
+        names = file_names(record)
+        wanted = filename_key(name)
+        if name in names:
+            score += 0.9
+            matched.append("filename-exact")
+        elif wanted and any(wanted == filename_key(candidate) for candidate in names):
+            score += 0.85
+            matched.append("filename-normalized")
+        elif wanted and any(wanted in filename_key(candidate) for candidate in names):
+            score += 0.5
+            matched.append("filename-partial")
     if query.get("authors"):
         wanted = [token for token in re.split(r"\W+", normalise(query["authors"])) if len(token) > 2]
         authors = normalise(field(record, "authors"))
@@ -297,8 +310,67 @@ def find(catalog, query, limit=None):
             continue
         ranked.append({"documentId": record.get("documentId") or key, "score": score,
                        "matched": matched, "mismatched": mismatched, "record": record})
+    exact = [item for item in ranked if "filename-exact" in item["matched"]]
+    normalized = [item for item in ranked if "filename-normalized" in item["matched"]]
+    filename_matches = exact or normalized
+    if filename_matches and not (query.get("doi") or query.get("title")):
+        ranked = filename_matches
+        if len(ranked) > 1:
+            for item in ranked:
+                item["mismatched"].append("filename-ambiguous")
     ranked.sort(key=lambda item: (-item["score"], item["documentId"]))
     return ranked[:max(1, min(limit or MAX_CANDIDATES, MAX_CANDIDATES))]
+
+
+# Equivalent search cues for common reaction/measurement vocabulary. A hit is a title lead,
+# even when the same reaction family or product appears in the title. The title proves no claim.
+_TOPIC_TERMS = {
+    "ozone": r"\bozone\b|\bo\s*3\b|臭氧",
+    "sulfur-oxy": r"\bsulfur\s*\(?iv\b|\bs\s*\(iv\)|\b(?:bi)?sul[fp]ites?\b|\bsul[fp]ates?\b|\b[hs]*so[34]\b|亚硫酸|硫酸盐|四价硫",
+    "peroxide": r"\bhydrogen peroxide\b|\bh2o2\b|过氧化氢|双氧水",
+    "nitrogen-oxide": r"\bnitrogen dioxide\b|\bno2\b|二氧化氮",
+    "carbon-dioxide": r"\bcarbon dioxide\b|\bco2\b|二氧化碳",
+    "oxidation": r"\boxidi[sz]\w*\b|\boxidation\b|氧化",
+    "reduction": r"\breduction\b|\breduc(?:ed|ing)\b|还原",
+    "hydrolysis": r"\bhydrolys\w*\b|水解",
+    "uptake": r"\buptake\b|\baccommodation\b|摄取|吸收",
+    "adsorption": r"\badsor\w+\b|吸附",
+    "electron-transfer": r"\belectron transfer\b|电子转移",
+    "aqueous": r"\baqueous\b|\bwater\b|水相|水溶液|水界面",
+    "interface": r"\binterfac\w+\b|界面",
+    "rate": r"\bkinetic\w*\b|\brates?\b|动力学|速率",
+}
+_TOPIC_PATTERNS = {key: re.compile(pattern) for key, pattern in _TOPIC_TERMS.items()}
+_MEASUREMENT = re.compile(r"\b(?:kinetic\w*|rate constants?|measurements?|experiments?|stopped.flow)\b|动力学|速率常数|测量|实验")
+_SECONDARY = re.compile(r"\b(?:review|perspective|overview|editorial)\b|综述|研究进展")
+_GENERIC_CUES = {"aqueous", "interface", "rate", "oxidation", "reduction"}
+_STOP_CUES = set("what how when does affect effects effect dependence dependent influence change response compare evidence water aqueous ph temperature concentration reaction process study review measurements kinetics rate with from about under which would have been".split())
+
+
+def title_features(value):
+    value = normalise(value)
+    concepts = {key for key, pattern in _TOPIC_PATTERNS.items() if pattern.search(value)}
+    words = {word for word in re.findall(r"[a-z][a-z0-9]{3,}", value) if word not in _STOP_CUES}
+    # Don't double count an English token and the same token's bilingual concept.
+    words = {word for word in words if not any(pattern.search(word) for pattern in _TOPIC_PATTERNS.values())}
+    return value, concepts, words
+
+
+def topic_matches(records, query):
+    """Rank title leads by independent topic cues, with a small measurement bonus."""
+    _, query_concepts, query_words = title_features(query)
+    rows = []
+    for record in records:
+        title, concepts, words = title_features(field(record, "titleRaw"))
+        topic, literal = concepts & query_concepts, words & query_words
+        if len(topic | literal) < 2 or not (topic - _GENERIC_CUES or literal):
+            continue
+        # E.g. ozone oxidation of organic acids is a useful neighbour but a shared sulfur cue
+        # increases the score for studies of the sulfur reaction mentioned in the question.
+        score = 3 * len(topic - _GENERIC_CUES) + len(topic & _GENERIC_CUES) + 2 * len(literal)
+        score += bool(_MEASUREMENT.search(title)) - bool(_SECONDARY.search(title))
+        rows.append((score, record))
+    return sorted(rows, key=lambda item: (-item[0], field(item[1], "documentId"), field(item[1], "textFile")))
 
 
 def ordered_entries(catalog):

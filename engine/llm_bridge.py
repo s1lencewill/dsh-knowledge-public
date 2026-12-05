@@ -6,12 +6,14 @@ base_url/api_key/model the engine passes is ignored, which is exactly the point 
 the provider and enforces the limits.
 """
 import asyncio
+import inspect
+import json
 import threading
 import time
 import uuid
 
 import ipc
-from runtime import ModelProxyRejected
+from runtime import MAX_MODEL_REQUEST_BYTES, ModelProxyRejected, model_request_size
 from sirchmunk.llm.openai_chat import OpenAIChatResponse
 
 _PIPE_PATH = None
@@ -21,6 +23,75 @@ _CONNECT_TIMEOUT_MS = 60_000
 #: What is left of the job's budget when the bridge was installed. Every call - including the
 #: reconnect retry - is bounded by it, so a lost reply cannot buy extra wall-clock time.
 _BUDGET_SECONDS = None
+
+_PRELOAD = "**Preloaded evidence** ("
+_TOOL_RESULT = "**Tool result** ("
+_LEAD_INSTRUCTIONS = "\n\nTreat this as leads, not conclusions."
+_CONTINUATION = "\n\nBased on the tool results above, decide your next action:"
+_OMITTED = "\n[Observation lines omitted to fit the model request size limit.]"
+
+
+def _json_text_bytes(text):
+    return len(json.dumps(text, ensure_ascii=False)[1:-1].encode("utf-8"))
+
+
+def fit_react_request(request, limit=MAX_MODEL_REQUEST_BYTES):
+    """Reduce only the pinned ReAct observation blocks, keeping their framing and whole lines."""
+    size = model_request_size(request)
+    if size <= limit:
+        return request
+    messages = list(request["messages"])
+    result = dict(request, messages=messages)
+    # Preserve the system prompt, initial question and model actions. Older observations are
+    # reduced before newer ones so a follow-up read can replace context the agent has explored.
+    for index, message in enumerate(messages[2:], 2):
+        if message.get("role") != "user" or not isinstance(message.get("content"), str):
+            continue
+        text = message["content"]
+        if text.startswith(_PRELOAD):
+            boundary = _LEAD_INSTRUCTIONS
+        elif text.startswith(_TOOL_RESULT):
+            boundary = _CONTINUATION
+        else:
+            continue
+        opening, newline, rest = text.partition("\n")
+        observation, delimiter, instructions = rest.rpartition(boundary)
+        if not newline or not delimiter:
+            continue
+        allowed = _json_text_bytes(observation) - (size - limit) - _json_text_bytes(_OMITTED)
+        lines = []
+        for line in observation.splitlines(keepends=True):
+            allowed -= _json_text_bytes(line)
+            if allowed < 0:
+                break
+            lines.append(line)
+        clipped = opening + newline + "".join(lines) + _OMITTED + delimiter + instructions
+        if _json_text_bytes(clipped) >= _json_text_bytes(text):
+            continue
+        messages[index] = dict(message, content=clipped)
+        size = model_request_size(result)
+        if size <= limit:
+            return result
+    raise ModelProxyRejected("REQUEST_TOO_LARGE")
+
+
+def install_react_request_bound():
+    """Install only on the pinned DEEP agent's own call boundary."""
+    from sirchmunk.agentic.react_agent import ReActSearchAgent
+
+    original = ReActSearchAgent._call_llm
+    if getattr(original, "_dsh_request_bound", False):
+        return
+    if not inspect.iscoroutinefunction(original) or tuple(inspect.signature(original).parameters) != ("self", "messages"):
+        raise RuntimeError("REACT_REQUEST_CONTRACT_CHANGED")
+
+    async def bounded(agent, messages):
+        if isinstance(agent.llm, OpenAIChatBridge):
+            return await agent.llm.achat_react(messages)
+        return await original(agent, messages)
+
+    bounded._dsh_request_bound = True
+    ReActSearchAgent._call_llm = bounded
 
 
 class _Closer:
@@ -52,6 +123,7 @@ class OpenAIChatBridge:
         # the provider. The attribute is kept because upstream reads `llm._model`.
         self._model = _PARENT_MODEL
         self._handle = None
+        self.react_context_trimmed = False
         self._lock = threading.Lock()
         self._client = _Closer(self)
         self._async_client = _AsyncCloser()
@@ -78,12 +150,16 @@ class OpenAIChatBridge:
             limit = min(limit, max(0.0, _BUDGET_SECONDS))
         return time.monotonic() + limit
 
-    def _roundtrip(self, messages, enable_thinking, **kwargs):
+    def _roundtrip(self, messages, enable_thinking, *, bound_react=False, **kwargs):
         options = {name: kwargs[name] for name in ("max_tokens", "timeout") if name in kwargs}
         # One id for the whole logical call, reused across attempts: the parent caches the reply, so
         # a retry after a lost frame is served from that cache instead of paying the provider twice.
         request_id = uuid.uuid4().hex
         request = self._request(messages, enable_thinking, options, request_id)
+        if bound_react:
+            fitted = fit_react_request(request)
+            self.react_context_trimmed |= fitted is not request
+            request = fitted
         deadline = self._call_deadline()
         with self._lock:
             for attempt in (1, 2):
@@ -125,6 +201,9 @@ class OpenAIChatBridge:
     async def achat(self, messages, stream=True, enable_thinking=False, **kwargs):
         # The pipe roundtrip is blocking; run it off the event loop so cancellation still works.
         return await asyncio.to_thread(self._roundtrip, messages, enable_thinking, **kwargs)
+
+    async def achat_react(self, messages):
+        return await asyncio.to_thread(self._roundtrip, messages, False, bound_react=True)
 
 
 def install_bridge(pipe_path, model=None, budget_seconds=None):

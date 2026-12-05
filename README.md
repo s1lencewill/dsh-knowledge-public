@@ -1,15 +1,15 @@
-# DSH Knowledge — Windows Developer Alpha
+# DSH Knowledge for Windows
 
 A personal PDF/Markdown knowledge workspace for DSH. Sirchmunk is the primary retrieval engine; it uses an ordinary LLM without an embedding-model execution branch. Read source windows and navigate answer citations in the sidebar.
 
-This is a developer Alpha for Windows. It requires Node 24+, Python 3.13, DSH 0.2.0-rc.2, a locally built AppContainer runtime, and your own model configuration. No runtime binaries or shared API key are bundled. Retrieval may miss documents, conditions or one side of a comparison. Historical DEEP NO_RESULT_FILE failures remain a known limitation. Scanned PDFs/images have no OCR path. Exact quote coordinates do not establish that a claim is supported.
+Version 0.1.0 requires Node 24+, Python 3.13, DSH >=0.2.2-rc.1 <0.3.0-0, a locally built AppContainer runtime, and your own model configuration. No runtime binaries or shared API key are bundled. Markdown and ordinary PDFs can be added from a local folder. PDF enhancement is optional and requires a separate provider configuration and consent for uploads. Retrieval can miss documents, conditions or one side of a comparison. Check the original passage before relying on an answer.
 
 ## Install and verify
 
-1. Download the exact npm Alpha archive or the matching GitHub pre-release asset; check SHA256 against the published checksum.
+1. Download the exact npm archive or the matching GitHub release asset and check SHA256 against the published checksum.
 2. Extract it into an independent directory. Prepare Python dependencies and a runtime from the matching public source revision, following [RUNTIME-BUILD](docs/RUNTIME-BUILD.md).
 3. Run the instance installer with explicit `--target`, `--python`, `--runtime-from` and matching `--tools-from`. Run `doctor` before `start`; missing/stale runtime is a failure, never a reason to disable isolation.
-4. Open the instance's login link and add an existing DSH workspace. This is not yet a knowledge library. In the workbench choose **添加知识库**, preview a folder under that workspace, review issues and provider-consent scope, build, then select it for the session. Workspace defaults are separate.
+4. Open the instance's login link and add an existing DSH workspace. In **知识库**, choose **添加知识库**, preview a folder under that workspace, review issues and provider-consent scope, then build. Select the library in the message composer. Workspace defaults are separate.
 
 See [QUICKSTART](docs/QUICKSTART.md) for exact commands, configuration, start/stop, updates and data-preserving uninstall. Source development uses `npm ci --ignore-scripts` and `npm run build`; this does not prepare Python or a runtime. Switching library affects subsequent calls only; source updates require a preview and renewed authorization.
 
