@@ -33,7 +33,9 @@ export const PROGRAM_FILES = [
 ];
 /** Documentation the user reads. Kept as a list so `install` can report what it is copying. */
 export const DOC_FILES = ['docs/QUICKSTART.md', 'docs/LIMITATIONS.md', 'docs/VERSION-AND-DEPENDENCIES.md',
-  'docs/RELEASE-VALIDATION.md', 'docs/RUNTIME-BUILD.md', 'docs/PRIVATE-BETA.md'];
+  'docs/RELEASE-VALIDATION.md', 'docs/RUNTIME-BUILD.md', 'docs/PRIVATE-BETA.md',
+  'docs/ALPHA-READINESS.md', 'docs/BUILD-CONSISTENCY.md', 'docs/PRIVACY.md',
+  'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md'];
 /** Directories whose absence means this is not a package at all. */
 export const REQUIRED_APP_PATHS = ['package.json', 'lib/index.js', 'lib/browser.js', 'engine/service.py',
   'ui/source-card.js', 'cordis.patch.yml',
