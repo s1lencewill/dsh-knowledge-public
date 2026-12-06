@@ -2,7 +2,7 @@
 
 [English](README_EN.md) · [正式安装包](https://github.com/s1lencewill/dsh-knowledge-public/releases/tag/v0.1.0) · [npm](https://www.npmjs.com/package/@s1lencewill/dsh-knowledge) · [安装指南](docs/QUICKSTART.md)
 
-![DSH Knowledge 的 PDF 与 Markdown 封面](docs/assets/cover.png)
+![DSH Knowledge 鲸鱼娘封面，展示 PDF、Markdown 问答与原页核对](docs/assets/cover.png)
 
 DSH Knowledge 是 **DeepSeek Harness（DSH）的个人知识库插件**。把论文 PDF 和 Markdown 笔记整理到一个文件夹，在 DSH 输入框为会话选库，提问后从回答下方的「来源」回看摘录。PDF 有可核验的页码映射且原件版本一致时，可以在侧栏查看对应原页。
 
@@ -10,9 +10,9 @@ DSH Knowledge 是 **DeepSeek Harness（DSH）的个人知识库插件**。把论
 
 ## 使用流程
 
-![添加 PDF 和 Markdown 文件夹，在 DSH 提问，然后回看引用原页](docs/assets/workflow.png)
+![在 DSH 桌面端打开回答的引用，右栏显示图注摘录和 PDF 原页](docs/assets/knowledge-demo.jpg)
 
-*图中为合成资料流程示意。*
+*本机 DSH 桌面端实拍。示例使用合成 PDF 和本地演示模型，右栏显示第 1 页的图注摘录与原页。*
 
 1. **建库。** 在左栏打开「知识库」，添加工作区里的资料文件夹，查看 PDF 抽取结果与文件变更，再确认建库。
 2. **提问。** 在消息输入框选择「使用知识库」，给当前会话选库。Sirchmunk 负责检索，DSH Agent 根据当前取得的证据组织回答。
@@ -34,16 +34,13 @@ DSH Knowledge 是 **DeepSeek Harness（DSH）的个人知识库插件**。把论
 | 引用保留逐字摘录、位置和文档版本，便于复核数字、单位、图注和上下文。 | 检索可能漏掉必要文献或段落。引用可定位代表位置已经核验，回答的主张是否成立仍需结合原文判断。 |
 | 可按页核查 PDF 抽取问题，并为需要的文件使用增强解析。 | 本地默认抽取依赖 PDF 文本层。扫描件、双栏、公式和表格的抽取质量随文件而异，精确数值建议回原页。 |
 
-## 和相似项目的区别
+## Sirchmunk 检索引擎
 
-| 项目 | 适合的工作流 |
-| --- | --- |
-| **DSH Knowledge** | 在 DSH 里围绕一组 PDF 和 Markdown 提问，沿回答中的引用回到摘录、行号和原页。 |
-| [DSH Markdown Reader](https://github.com/s1lencewill/dsh-markdown-reader) | 知道要读哪份 Markdown 时，用全屏阅读器看目录、公式、Mermaid 图表和长文档。可以与本插件一起用。 |
-| [DSH Knowledge Cockpit](https://github.com/ElonBright-sudo/dsh-knowledge-cockpit) | 从侧栏观察现有 Markdown 知识库的规模、主题、增长和目录结构。 |
-| [AnythingLLM](https://github.com/Mintplex-Labs/anything-llm) | 用独立的桌面或 Docker 应用建立文档聊天工作区，按需选择嵌入模型、向量库和模型提供方。 |
+[Sirchmunk](https://github.com/modelscope/sirchmunk) 负责从库中查找原文证据，DSH Agent 根据取回的片段组织回答。每次检索以当前授权库的文本快照为范围。
 
-[Sirchmunk](https://github.com/modelscope/sirchmunk) 是本插件使用的检索引擎。本项目提供的是 DSH 的选库入口、原文引用面板，以及 Windows 上的安装、授权和隔离服务。
+- **按需检索文件。** Sirchmunk 先用文本搜索缩小候选范围，再由语言模型判断哪些内容值得读取。插件默认使用这条路径，建库无需预先生成嵌入向量或维护向量数据库。
+- **按问题选择检索深度。** FAST 适合查找明确的术语、数值和图注。DEEP 可以多步补查，适合需要综合多处证据的问题，通常会用更多时间和模型调用。
+- **找到的片段可以回查。** 引擎返回候选片段后，插件核对摘录、行号和文档版本。PDF 有可核验的页码映射时，可以从引用打开对应原页，核对条件、单位和图表。
 
 ## 安装
 

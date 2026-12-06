@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Release](https://github.com/s1lencewill/dsh-knowledge-public/releases/tag/v0.1.0) · [npm](https://www.npmjs.com/package/@s1lencewill/dsh-knowledge) · [Quickstart](docs/QUICKSTART.md)
 
-![DSH Knowledge cover with PDF and Markdown pages](docs/assets/cover.png)
+![DSH Knowledge cover with a whale-girl mascot, PDF and Markdown Q&A, and a cited source page](docs/assets/cover.png)
 
 DSH Knowledge is a **personal knowledge base plugin for DeepSeek Harness (DSH)**. Add a folder of PDFs and Markdown notes, select the library in the DSH composer, and ask a question. Use **Sources** below the answer to inspect the quoted passages. For PDFs with a verified page map and a matching original, the sidebar can show the cited page.
 
@@ -10,9 +10,9 @@ Use it when you already have a set of references and want to check a reported co
 
 ## Workflow
 
-![Add a PDF and Markdown folder, ask in DSH, and check the cited page](docs/assets/workflow.png)
+![A DSH desktop conversation with a cited caption and the original PDF page in the source panel](docs/assets/knowledge-demo.jpg)
 
-*Workflow illustration with synthetic data.*
+*Captured in the local DSH desktop app using a synthetic PDF and a scripted local model. The source panel shows the caption excerpt and the original page.*
 
 1. **Create a library.** In **Knowledge**, select a folder in your workspace, review the extraction and file changes, and confirm.
 2. **Ask in DSH.** Select a library in the composer for this conversation. Sirchmunk retrieves passages and the DSH agent drafts the answer from the evidence available to it.
@@ -34,16 +34,13 @@ Use it when you already have a set of references and want to check a reported co
 | Verbatim excerpts, locations, and document versions help readers verify values, units, and captions. | Retrieval can miss relevant passages or papers. Location verification identifies the excerpt. Whether it supports a claim requires reading the source. |
 | Page-level extraction reports help users decide which documents could benefit from enhanced parsing. | Default local extraction relies on the PDF text layer. Scans, columns, equations, and tables vary in quality. Check the original page for exact values. |
 
-## How it fits alongside similar projects
+## The Sirchmunk retrieval engine
 
-| Project | Best fit |
-| --- | --- |
-| **DSH Knowledge** | Ask across a PDF and Markdown library in DSH and follow answer references back to excerpts, line ranges, and source pages. |
-| [DSH Markdown Reader](https://github.com/s1lencewill/dsh-markdown-reader) | Read a known Markdown file full-screen with an outline, math, Mermaid, and rich document controls. The two plugins can be used together. |
-| [DSH Knowledge Cockpit](https://github.com/ElonBright-sudo/dsh-knowledge-cockpit) | Survey the structure, growth, topics, and recent changes of a local Markdown library in a sidebar dashboard. |
-| [AnythingLLM](https://github.com/Mintplex-Labs/anything-llm) | Set up a standalone desktop or Docker document chat application with configurable embedders, vector stores, and model providers. |
+[Sirchmunk](https://github.com/modelscope/sirchmunk) retrieves source passages. The DSH agent builds its answer from the evidence it receives. Each search runs over a text snapshot of the authorized library.
 
-[Sirchmunk](https://github.com/modelscope/sirchmunk) is the retrieval engine used by this plugin. DSH Knowledge adds library selection, the citation workbench, and a Windows service for installation, authorization, and isolation.
+- **Search files on demand.** Sirchmunk narrows the candidates with text search, then uses a language model to decide what to read. This is the plugin's default retrieval path. Library setup requires neither precomputed embeddings nor a vector database.
+- **Choose how far to search.** FAST suits specific terms, reported values, and captions. DEEP can make several retrieval passes for questions that draw on multiple passages, typically with more time and model calls.
+- **Inspect the evidence.** After Sirchmunk returns candidate passages, the plugin checks the excerpts, line locations, and document versions. With a verified PDF page map, readers can also open the cited page to check conditions, units, and figures.
 
 ## Install
 
