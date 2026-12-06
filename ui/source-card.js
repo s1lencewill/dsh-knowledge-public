@@ -210,9 +210,11 @@ window.__ModuleLoader__.load({
     }
 
     const COMPOSER_CSS=`
-      .kw-composer-button{display:inline-flex;align-items:center;gap:4px;max-width:170px;padding:3px 7px;font:inherit;color:var(--dsw-alias-text-l2,#596761);border:0;border-radius:6px;background:transparent;cursor:pointer;white-space:nowrap}
-      .kw-composer-button span:first-of-type{overflow:hidden;text-overflow:ellipsis}.kw-composer-button svg{flex:none}
-      .kw-composer-button:hover,.kw-composer-button[aria-expanded=true]{background:var(--dsw-alias-bg-l2,#e7f2ed)}
+      .kw-composer-button{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:170px;height:28px;padding:0 4px 0 8px;font-family:inherit;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-secondary,#596761);border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;cursor:pointer;white-space:nowrap}
+      .kw-composer-label{min-width:0;overflow:hidden;text-overflow:ellipsis}.kw-composer-button svg{flex:none}
+      .kw-composer-chevron{color:var(--dsw-alias-label-caption,currentColor)}
+      .kw-composer-button:hover,.kw-composer-button[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover,#e7f2ed)}
+      .kw-composer-button:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#236b59))}
       .kw-composer-picker{position:fixed;inset:auto;min-width:min(280px,calc(100vw - 24px));max-width:min(410px,calc(100vw - 24px));max-height:min(56vh,420px);margin:0;padding:12px;border:1px solid var(--dsw-alias-border-l1,#e5e9e5);border-radius:9px;background:var(--dsw-alias-bg-l1,Canvas);color:var(--dsw-alias-text-l1,CanvasText);box-shadow:0 6px 20px #0002;font:13px/1.5 system-ui,sans-serif}
       .kw-composer-picker::backdrop{background:transparent}.kw-composer-picker button{display:block;width:100%;border:0;border-radius:6px;padding:6px 8px;text-align:left;font:inherit;color:inherit;background:transparent;cursor:pointer}.kw-composer-picker button:hover:not(:disabled),.kw-composer-picker button:focus-visible{background:var(--dsw-alias-bg-l2,#e7f2ed)}.kw-composer-picker button:disabled{opacity:.55;cursor:default}
       .kw-composer-picker small{display:block;color:var(--dsw-alias-text-l2,#596761)}.kw-composer-picker p{margin:6px 0}.kw-picker-header{display:flex;align-items:center;justify-content:space-between;gap:12px}.kw-picker-header button{width:auto}.kw-picker-list{margin-top:6px;border-top:1px solid var(--dsw-alias-border-l1,#e5e9e5);padding-top:4px}
@@ -310,7 +312,9 @@ window.__ModuleLoader__.load({
       const shown=libraries?.filter(lib=>!intent?.matches?.length||intent.matches.includes(lib.id))||[];
       return h(React.Fragment,null,h('style',null,COMPOSER_CSS),
         h('button',{className:'kw-composer-button',type:'button',ref:button,'aria-haspopup':'dialog','aria-expanded':open,'aria-controls':pickerId,title:selected?.name,onPointerDown:event=>event.preventDefault(),onClick:launch},
-          h(LibraryIcon,{size:14}),h('span',null,selected?.name||'使用知识库'),h('span',{'aria-hidden':true},'▾')),
+          h(LibraryIcon,{size:14}),h('span',{className:'kw-composer-label'},selected?.name||'使用知识库'),
+          h('svg',{className:'kw-composer-chevron','aria-hidden':true,width:16,height:16,viewBox:'0 0 16 16',fill:'none',stroke:'currentColor',strokeWidth:1.25},
+            h('path',{d:'m4.5 6.5 3.5 3.5 3.5-3.5',strokeLinecap:'round',strokeLinejoin:'round'}))),
         open?h('dialog',{id:pickerId,ref:dialog,className:'kw-composer-picker','aria-label':'选择本会话使用的知识库','aria-busy':working,onKeyDown:navigate,onCancel:event=>{event.preventDefault();if(!busy.current)close();}},
           h('div',{className:'kw-picker-header'},h('strong',{ref:heading,tabIndex:-1},'选择本会话使用的知识库'),h('button',{type:'button',disabled:working,'aria-label':'关闭知识库选择器',onClick:()=>close()},'×')),
           loading?h('p',{role:'status'},'正在读取可见知识库…'):null,
